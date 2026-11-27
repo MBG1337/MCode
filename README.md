@@ -1,10 +1,10 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" alt="MCode logo" width="96" height="96" />
   <h1>MCode</h1>
-  <p><strong>A native Windows code editor built in Rust for web developers and low-end hardware.</strong></p>
+  <p><strong>A fast, lightweight Windows code editor built in Rust for web developers.</strong></p>
 
   <p>
-    <a href="https://github.com/MBG1337/MCode/releases/latest">
+    <a href="https://github.com/MBG1337/MCode/releases/tag/Release">
       <img src="https://img.shields.io/github/v/release/MBG1337/MCode?label=Windows%20Release&color=0277eb&style=flat-square" alt="Windows Release" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-041634?style=flat-square" alt="Platform Windows" />
@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/MBG1337/MCode/releases/latest">Download for Windows (.exe)</a>
+    <a href="https://github.com/MBG1337/MCode/releases/tag/Release">Download for Windows (.exe / .msi)</a>
     &nbsp;·&nbsp;
     <a href="#features">Features</a>
     &nbsp;·&nbsp;
@@ -25,53 +25,58 @@
 
 ## Why MCode
 
-Most modern editors bundle an entire Chromium + Node.js runtime, which slows down 4 GB and 8 GB Windows laptops before you even start a dev server. MCode pairs a compiled **Rust** backend with Windows **WebView2** via **Tauri 2**, keeping startup fast and memory usage low while giving web developers everything they need in one window.
+Many code editors use a lot of RAM and make older laptops slow. MCode is built with **Rust** and uses Windows **WebView2**, so it opens fast and leaves more memory free for your browser and dev server.
+
+It is made for web developers who want an editor, terminal, Git, and live website preview in one simple app.
 
 ## Features
 
-| Area | What's Included |
+| What it does | Details |
 | :--- | :--- |
-| **Editor & Diagnostics** | CodeMirror 6 with syntax highlighting, minimap rail, inline Git line markers, blame info, and TypeScript / ESLint / Rust LSP diagnostics |
-| **Built-in Live Preview** | Side-by-side localhost preview (`:3000`, `:5173`, `:1420`, `:4321`, `:8080`) with Desktop / Tablet / Mobile viewports and a Rust dual-stack (`127.0.0.1` + `::1`) proxy |
-| **Full Git Workflow** | Stage, unstage, discard, commit, pull, push, fetch, rebase, stash, branch switching, commit graph, and isolated Git worktrees |
-| **Integrated Terminal** | Multi-tab `xterm.js` terminal backed by Rust `portable-pty` for PowerShell, cmd, and WSL |
-| **Eco Mode & Themes** | One-click Eco Mode to disable compositor blur and transitions on battery, plus Appearance Studio presets and VS Code theme / `.vsix` extension import |
-| **AI & CLI Support** | Connect Antigravity (with history & `/skills` sync), Claude Code, Codex CLI, Gemini CLI, or direct API keys stored in the Windows Credential Manager (`keyring`) and local Ollama |
+| **Code Editor** | Uses CodeMirror 6 with code colors, a minimap on the right, and TypeScript / ESLint / Rust error checks |
+| **Live Preview** | View your local site (`localhost:3000`, `:5173`, `:1420`, `:4321`, `:8080`) right next to your code in desktop, tablet, or phone size |
+| **Git Tools** | Stage, unstage, discard, commit, pull, push, fetch, rebase, stash, switch branches, and view commit history |
+| **Built-in Terminal** | Open multiple terminal tabs for PowerShell, cmd, or WSL inside the bottom panel |
+| **Eco Mode & Themes** | Turn on Eco Mode to save battery on low-end laptops, pick a theme, or import your settings and `.vsix` extensions from VS Code |
+| **AI Tools** | Works with Antigravity (with history and `/skills` sync), Claude Code, Codex CLI, Gemini CLI, local Ollama, and your own API keys |
 
 ## Download
 
-Grab the latest current-user NSIS installer (`.exe`) from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/latest)** — no administrator UAC prompt required.
+Download the latest Windows installer from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/tag/Release)**:
 
-**Requirements:** Windows 10 or 11 (x64) with Microsoft Edge WebView2 Runtime.
+- **`MCode_0.1.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
+- **`MCode_0.1.0_x64_en-US.msi`** — Windows MSI installer
+
+**Needs:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2.
 
 ## Build from Source
 
-### Prerequisites
+### What you need
 
-- [Node.js](https://nodejs.org/) (v20+) and [pnpm](https://pnpm.io/)
-- [Rust](https://www.rust-lang.org/tools/install) (stable toolchain)
-- [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) & Windows WebView2
+- [Node.js](https://nodejs.org/) (v20 or newer) and [pnpm](https://pnpm.io/)
+- [Rust](https://www.rust-lang.org/tools/install)
+- [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 
 ### Commands
 
 ```powershell
-# Install frontend dependencies
+# Install packages
 pnpm install
 
-# Run MCode in development mode
+# Start MCode in dev mode
 pnpm tauri dev
 
-# Build the Windows NSIS installer (.exe)
+# Build the Windows installer (.exe and .msi)
 pnpm tauri build
 ```
 
-## Architecture
+## Project Folders
 
-- **`src/`** — React, TypeScript, Zustand stores, CodeMirror 6 workbench, `xterm.js` terminal drawer, Appearance Studio, and Git/AI panels
-- **`src-tauri/src/`** — Rust backend handling parallel file indexing (`ignore` + `rayon`), file watching (`notify`), Git (`git2`), PTY (`portable-pty`), OS keyring (`keyring`), Discord RPC, and the local preview proxy (`tokio`)
+- **`src/`** — Frontend UI (React, TypeScript, CodeMirror 6, `xterm.js` terminal, Git and AI panels)
+- **`src-tauri/src/`** — Rust backend (file search, file watcher, Git commands, terminal PTY, key storage, Discord RPC, and local preview proxy)
 
 ---
 
 <div align="center">
-  <sub>Built by <a href="https://github.com/MBG1337">MBG1337</a></sub>
+  <sub>Made by <a href="https://github.com/MBG1337">MBG1337</a></sub>
 </div>
