@@ -1,0 +1,42 @@
+[package]
+name = "mcode"
+version = "0.1.0"
+description = "MCode — low-footprint native IDE"
+authors = ["MCode"]
+edition = "2021"
+
+[lib]
+name = "mcode_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+portable-pty = "0.9"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+discord-rich-presence = "1.1.0"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+zip = "2"
+ignore = "0.4"
+rayon = "1.10"
+notify = "8"
+futures-util = "0.3"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+regex = "1"
+git2 = { version = "0.19", default-features = false }
+nucleo-matcher = "0.3"
+flate2 = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

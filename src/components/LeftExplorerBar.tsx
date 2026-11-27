@@ -1,0 +1,907 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  Archive,
+  ArrowCounterClockwise,
+  ArrowDown,
+  ArrowsClockwise,
+  ArrowUp,
+  CaretDown,
+  CaretRight,
+  Check,
+  ClockCounterClockwise,
+  FileCode,
+  FilePlus,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  GitCommit,
+  GitDiff,
+  GitFork,
+  Plus,
+} from "@phosphor-icons/react";
+import { useIdeStore } from "../store/useIdeStore";
+import {
+  gitCheckoutBranch,
+  gitCommit,
+  gitDiscardFile,
+  gitFetch,
+  gitListBranches,
+  gitPull,
+  gitPush,
+  gitRebase,
+  gitStageFile,
+  gitStash,
+  gitUnstageFile,
+  listFileHistory,
+  readHistorySnapshot,
+} from "../types/tauri";
+import type { FileNode, HistorySnapshotMeta } from "../types/workspace";
+
+const SearchPanel = lazy(() =>
+  import("./SearchPanel").then((m) => ({ default: m.SearchPanel }))
+);
+const ExtensionsPanel = lazy(() =>
+  import("./ExtensionsPanel").then((m) => ({ default: m.ExtensionsPanel }))
+);
+const GitHistoryGraph = lazy(() =>
+  import("./GitHistoryGraph").then((m) => ({ default: m.GitHistoryGraph }))
+);
+
+interface FlatTreeRow {
+  node: FileNode;
+  depth: number;
+}
+
+function flattenVisibleTree(
+  nodes: FileNode[],
+  expandedDirs: Record<string, boolean>,
+  depth = 0,
+  out: FlatTreeRow[] = []
+): FlatTreeRow[] {
+  for (const node of nodes) {
+    out.push({ node, depth });
+    if (node.isDir && expandedDirs[node.path] && node.children) {
+      flattenVisibleTree(node.children, expandedDirs, depth + 1, out);
+    }
+  }
+  return out;
+}
+
+function PanelFallback() {
+  return (
+    <div className="p-4 text-[12px]" style={{ color: "var(--text-muted)" }}>
+      Loading panel
+    </div>
+  );
+}
+
+export function LeftExplorerBar() {
+  const width = useIdeStore((s) => s.leftBarWidth);
+  const activeTab = useIdeStore((s) => s.leftBarTab);
+  const projects = useIdeStore((s) => s.projects);
+  const activeProjectId = useIdeStore((s) => s.activeProjectId);
+  const fileTree = useIdeStore((s) => s.fileTree);
+  const expandedDirs = useIdeStore((s) => s.expandedDirs);
+  const activeFilePath = useIdeStore((s) => s.activeCenterTarget);
+
+  const gitOverview = useIdeStore((s) => s.gitOverview);
+  const gitHistory = useIdeStore((s) => s.gitHistory);
+  const selectedCommitHash = useIdeStore((s) => s.selectedCommit?.hash ?? null);
+
+  const installedExtensions = useIdeStore((s) => s.installedExtensions);
+  const pluginThemes = useIdeStore((s) => s.pluginRegistry.themes);
+  const activePluginThemeId = useIdeStore((s) => s.activePluginThemeId);
+  const extSearchResults = useIdeStore((s) => s.extSearchResults);
+  const extSearching = useIdeStore((s) => s.extSearching);
+  const extInstallingId = useIdeStore((s) => s.extInstallingId);
+  const extError = useIdeStore((s) => s.extError);
+
+  const setLeftBarTab = useIdeStore((s) => s.setLeftBarTab);
+  const selectProject = useIdeStore((s) => s.selectProject);
+  const openFile = useIdeStore((s) => s.openFile);
+  const createFile = useIdeStore((s) => s.createFile);
+  const refreshWorkspace = useIdeStore((s) => s.refreshWorkspace);
+  const toggleTreeDir = useIdeStore((s) => s.toggleTreeDir);
+  const openDiffInCenter = useIdeStore((s) => s.openDiffInCenter);
+  const selectCommit = useIdeStore((s) => s.selectCommit);
+  const createWorktree = useIdeStore((s) => s.createWorktree);
+  const searchExtensions = useIdeStore((s) => s.searchExtensions);
+  const installExtFromUrl = useIdeStore((s) => s.installExtFromUrl);
+  const installExtLocal = useIdeStore((s) => s.installExtLocal);
+  const uninstallExt = useIdeStore((s) => s.uninstallExt);
+  const setActivePluginThemeId = useIdeStore((s) => s.setActivePluginThemeId);
+
+  const [creatingFile, setCreatingFile] = useState(false);
+  const [newFileName, setNewFileName] = useState("");
+  const [graphExpanded, setGraphExpanded] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [snapshots, setSnapshots] = useState<HistorySnapshotMeta[]>([]);
+
+  // Full Git controls state
+  const [commitMsg, setCommitMsg] = useState("");
+  const [commitAmend, setCommitAmend] = useState(false);
+  const [gitBusy, setGitBusy] = useState<string | null>(null);
+  const [gitFeedback, setGitFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [newBranchOpen, setNewBranchOpen] = useState(false);
+  const [newBranchName, setNewBranchName] = useState("");
+  const [rebaseTarget, setRebaseTarget] = useState("");
+
+  const activeProject =
+    projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
+
+  useEffect(() => {
+    if (activeTab !== "git" || !activeProject?.path || !gitOverview.isRepo) return;
+    void gitListBranches(activeProject.path).then(setBranches).catch(() => {});
+  }, [activeTab, activeProject?.path, gitOverview.isRepo, gitOverview.branch]);
+
+  const runGitAction = async (label: string, fn: () => Promise<string>) => {
+    if (!activeProject?.path || gitBusy) return;
+    setGitBusy(label);
+    setGitFeedback(null);
+    try {
+      const msg = await fn();
+      setGitFeedback({ ok: true, text: msg || `${label} succeeded.` });
+      await refreshWorkspace(activeProject.path);
+    } catch (err) {
+      setGitFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setGitBusy(null);
+    }
+  };
+
+  const activeEditorPath =
+    activeFilePath && !activeFilePath.startsWith("special:") ? activeFilePath : null;
+
+  useEffect(() => {
+    if (!historyOpen || !activeEditorPath) {
+      setSnapshots([]);
+      return;
+    }
+    let cancelled = false;
+    void listFileHistory(activeEditorPath).then((items) => {
+      if (!cancelled) setSnapshots(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [historyOpen, activeEditorPath]);
+
+  const flatRows = useMemo(
+    () => flattenVisibleTree(fileTree, expandedDirs),
+    [fileTree, expandedDirs]
+  );
+
+  const treeContainerRef = useRef<HTMLDivElement | null>(null);
+  const treeVirtualizer = useVirtualizer({
+    count: flatRows.length,
+    getScrollElement: () => treeContainerRef.current,
+    estimateSize: () => 30,
+    overscan: 10,
+  });
+
+  return (
+    <aside
+      style={{
+        width,
+        background: "var(--surface-sidebar)",
+        borderColor: "var(--glass-border)",
+      }}
+      className="shrink-0 h-full border-r flex flex-col overflow-hidden"
+    >
+      {/* Header Tabs (h-9 = 36px on 4px grid) */}
+      <div
+        className="h-9 px-2 border-b flex items-center justify-between gap-1 shrink-0"
+        style={{ borderColor: "var(--glass-border)" }}
+      >
+        <div className="flex items-center gap-0.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setLeftBarTab("explorer")}
+            className="h-7 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
+            style={{
+              background: activeTab === "explorer" ? "var(--surface-elevated)" : "transparent",
+              color: activeTab === "explorer" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            Files
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeftBarTab("search")}
+            className="h-7 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
+            style={{
+              background: activeTab === "search" ? "var(--surface-elevated)" : "transparent",
+              color: activeTab === "search" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            Search
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeftBarTab("git")}
+            className="h-7 flex items-center gap-1 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer tabular-nums"
+            style={{
+              background: activeTab === "git" ? "var(--surface-elevated)" : "transparent",
+              color: activeTab === "git" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            <span>Git</span>
+            {gitOverview.changedFiles.length > 0 && (
+              <span className="mono-font text-[11px]" style={{ color: "var(--text-muted)" }}>
+                {gitOverview.changedFiles.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeftBarTab("extensions")}
+            className="h-7 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
+            style={{
+              background: activeTab === "extensions" ? "var(--surface-elevated)" : "transparent",
+              color: activeTab === "extensions" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            Themes
+          </button>
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
+          {activeTab === "explorer" && (
+            <button
+              type="button"
+              onClick={() => setCreatingFile((v) => !v)}
+              title="New file"
+              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <FilePlus size={15} weight="regular" />
+            </button>
+          )}
+          {(activeTab === "explorer" || activeTab === "git") && (
+            <button
+              type="button"
+              onClick={() => void refreshWorkspace()}
+              title="Refresh"
+              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <ArrowsClockwise size={15} weight="regular" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {activeTab === "explorer" ? (
+        <div className="flex-1 min-h-0 flex flex-col">
+          {projects.length > 1 && activeProject && (
+            <div className="p-2 border-b" style={{ borderColor: "var(--glass-border)" }}>
+              <select
+                value={activeProject.id}
+                onChange={(e) => selectProject(e.target.value)}
+                className="w-full h-8 px-2 rounded-md text-[13px] border outline-none cursor-pointer"
+                style={{
+                  borderColor: "var(--glass-border)",
+                  background: "var(--surface-base)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id} style={{ background: "#0d0f14", color: "#ededed" }}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {creatingFile && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = newFileName.trim();
+                if (name) {
+                  void createFile(name);
+                  setNewFileName("");
+                  setCreatingFile(false);
+                }
+              }}
+              className="p-2 border-b"
+              style={{ borderColor: "var(--glass-border)" }}
+            >
+              <input
+                autoFocus
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                placeholder="path/file.ts"
+                className="w-full h-8 px-2 rounded-md text-[12px] mono-font border outline-none"
+                style={{
+                  borderColor: "var(--accent-border)",
+                  background: "var(--surface-base)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </form>
+          )}
+
+          <div ref={treeContainerRef} className="flex-1 min-h-0 overflow-y-auto p-1">
+            <div
+              style={{
+                height: `${treeVirtualizer.getTotalSize()}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {treeVirtualizer.getVirtualItems().map((vRow) => {
+                const { node, depth } = flatRows[vRow.index];
+                const isOpen = !!expandedDirs[node.path];
+                const isActive = activeFilePath === node.path;
+
+                return (
+                  <button
+                    key={node.path}
+                    type="button"
+                    onClick={() =>
+                      node.isDir
+                        ? void toggleTreeDir(node.path)
+                        : void openFile(node.path, node.name)
+                    }
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                      paddingLeft: `${8 + depth * 12}px`,
+                      background: isActive ? "var(--surface-elevated)" : "transparent",
+                      color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
+                    }}
+                    className="flex items-center gap-2 pr-2 rounded-md text-[13px] text-left hover:bg-white/5 transition-colors cursor-pointer"
+                  >
+                    <span className="w-4 flex items-center justify-center shrink-0" style={{ color: "var(--text-muted)" }}>
+                      {node.isDir ? (
+                        isOpen ? (
+                          <CaretDown size={13} weight="bold" />
+                        ) : (
+                          <CaretRight size={13} weight="bold" />
+                        )
+                      ) : null}
+                    </span>
+
+                    <span className="w-4 flex items-center justify-center shrink-0" style={{ color: "var(--text-muted)" }}>
+                      {node.isDir ? (
+                        isOpen ? (
+                          <FolderOpen size={15} weight="duotone" />
+                        ) : (
+                          <Folder size={15} weight="duotone" />
+                        )
+                      ) : (
+                        <FileCode size={15} weight="regular" />
+                      )}
+                    </span>
+
+                    <span className="truncate">{node.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {activeEditorPath && (
+            <div className="border-t shrink-0" style={{ borderColor: "var(--glass-border)" }}>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((v) => !v)}
+                className="w-full h-8 px-2.5 flex items-center justify-between text-[12px] hover:bg-white/5 cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <span className="flex items-center gap-1.5">
+                  <ClockCounterClockwise size={14} weight="regular" style={{ color: "var(--text-muted)" }} />
+                  <span>Local History</span>
+                </span>
+                {historyOpen ? (
+                  <CaretDown size={13} weight="bold" />
+                ) : (
+                  <CaretRight size={13} weight="bold" />
+                )}
+              </button>
+              {historyOpen && (
+                <div className="max-h-36 overflow-y-auto px-2 pb-2 space-y-1">
+                  {snapshots.length === 0 ? (
+                    <div className="px-1 py-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      Save file (Ctrl+S) to record snapshots
+                    </div>
+                  ) : (
+                    snapshots.map((snap) => (
+                      <button
+                        key={snap.id}
+                        type="button"
+                        onClick={async () => {
+                          const prevText = await readHistorySnapshot(activeEditorPath, snap.id);
+                          const currentText = useIdeStore.getState().drafts[activeEditorPath] ?? "";
+                          useIdeStore.getState().setPendingAiMerge({
+                            filePath: activeEditorPath,
+                            original: prevText,
+                            modified: currentText,
+                          });
+                        }}
+                        className="w-full h-7 px-2 rounded flex items-center justify-between text-[11px] hover:bg-white/6 cursor-pointer tabular-nums"
+                        style={{ color: "var(--text-secondary)" }}
+                        title="Compare snapshot in editor"
+                      >
+                        <span className="truncate">
+                          {new Date(snap.timestampMs).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          })}
+                        </span>
+                        <span className="mono-font" style={{ color: "var(--text-muted)" }}>
+                          {snap.sizeBytes} B
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : activeTab === "search" ? (
+        <Suspense fallback={<PanelFallback />}>
+          <SearchPanel />
+        </Suspense>
+      ) : activeTab === "git" ? (
+        <motion.div
+          key="git-tab"
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.14 }}
+          className="flex-1 overflow-y-auto p-3 space-y-3 text-[12px]"
+        >
+          {/* Branch Switcher + Create + Worktree */}
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <GitBranch size={14} weight="bold" className="shrink-0" style={{ color: "var(--accent)" }} />
+              {gitOverview.isRepo && branches.length > 0 ? (
+                <select
+                  value={gitOverview.branch}
+                  disabled={!!gitBusy}
+                  onChange={(e) => {
+                    const target = e.target.value;
+                    if (activeProject?.path && target && target !== gitOverview.branch) {
+                      void runGitAction(`Checkout ${target}`, () =>
+                        gitCheckoutBranch(activeProject.path, target, false)
+                      );
+                    }
+                  }}
+                  className="h-7 px-1.5 rounded-md border mono-font text-[11px] outline-none cursor-pointer min-w-0 flex-1 truncate"
+                  style={{
+                    borderColor: "var(--glass-border)",
+                    background: "var(--surface-base)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {!branches.includes(gitOverview.branch) && (
+                    <option value={gitOverview.branch}>{gitOverview.branch}</option>
+                  )}
+                  {branches.map((b) => (
+                    <option key={b} value={b} style={{ background: "#0c0d10", color: "#f4f4f5" }}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="mono-font font-medium truncate">{gitOverview.branch}</span>
+              )}
+            </div>
+
+            {gitOverview.isRepo && (
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setNewBranchOpen((v) => !v)}
+                  title="New branch"
+                  className="w-7 h-7 rounded-md border flex items-center justify-center hover:bg-white/6 cursor-pointer"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                >
+                  <Plus size={13} weight="bold" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void createWorktree()}
+                  title="New Git worktree"
+                  className="w-7 h-7 rounded-md border flex items-center justify-center hover:bg-white/6 cursor-pointer"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                >
+                  <GitFork size={13} weight="regular" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <AnimatePresence>
+            {newBranchOpen && gitOverview.isRepo && activeProject?.path && (
+              <motion.form
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const b = newBranchName.trim();
+                  if (!b) return;
+                  void runGitAction(`Create ${b}`, () =>
+                    gitCheckoutBranch(activeProject.path, b, true)
+                  ).then(() => {
+                    setNewBranchName("");
+                    setNewBranchOpen(false);
+                  });
+                }}
+                className="flex items-center gap-1.5 overflow-hidden"
+              >
+                <input
+                  value={newBranchName}
+                  onChange={(e) => setNewBranchName(e.target.value)}
+                  placeholder="feat/new-branch"
+                  className="flex-1 h-7 px-2 rounded-md border mono-font text-[11px] outline-none"
+                  style={{
+                    borderColor: "var(--accent-border)",
+                    background: "var(--surface-base)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={!newBranchName.trim() || !!gitBusy}
+                  className="h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer disabled:opacity-45"
+                  style={{ background: "var(--text-primary)", color: "var(--surface-base)" }}
+                >
+                  Create
+                </button>
+              </motion.form>
+            )}
+          </AnimatePresence>
+
+          {/* Commit Message & Primary Commit Actions */}
+          {gitOverview.isRepo && activeProject?.path && (
+            <div className="space-y-2">
+              <textarea
+                value={commitMsg}
+                onChange={(e) => setCommitMsg(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && commitMsg.trim()) {
+                    e.preventDefault();
+                    void runGitAction("Commit", () =>
+                      gitCommit(activeProject.path, commitMsg, commitAmend, true)
+                    ).then(() => setCommitMsg(""));
+                  }
+                }}
+                rows={2}
+                placeholder="Commit message (Ctrl+Enter to commit)"
+                className="w-full p-2 rounded-md border text-[12px] outline-none resize-none select-text"
+                style={{
+                  borderColor: "var(--glass-border)",
+                  background: "var(--surface-base)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <div className="flex items-center gap-1.5">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  disabled={!commitMsg.trim() || !!gitBusy}
+                  onClick={() =>
+                    void runGitAction("Commit", () =>
+                      gitCommit(activeProject.path, commitMsg, commitAmend, true)
+                    ).then(() => setCommitMsg(""))
+                  }
+                  className="flex-1 h-7 px-2.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  style={{ background: "var(--text-primary)", color: "var(--surface-base)" }}
+                >
+                  <Check size={13} weight="bold" />
+                  <span>{gitBusy === "Commit" ? "Committing…" : "Commit"}</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  disabled={!commitMsg.trim() || !!gitBusy}
+                  onClick={() =>
+                    void runGitAction("Commit & Push", async () => {
+                      await gitCommit(activeProject.path, commitMsg, commitAmend, true);
+                      return gitPush(activeProject.path, false);
+                    }).then(() => setCommitMsg(""))
+                  }
+                  title="Stage all, commit, and push"
+                  className="h-7 px-2.5 rounded-md border text-[11px] font-medium flex items-center gap-1 hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+                >
+                  <GitCommit size={13} weight="regular" />
+                  <span>Push</span>
+                </motion.button>
+              </div>
+              <label className="flex items-center gap-1.5 text-[11px] cursor-pointer" style={{ color: "var(--text-muted)" }}>
+                <input
+                  type="checkbox"
+                  checked={commitAmend}
+                  onChange={(e) => setCommitAmend(e.target.checked)}
+                />
+                <span>Amend previous commit</span>
+              </label>
+
+              {/* Sync Bar: Pull, Pull (Rebase), Push, Fetch, Stash */}
+              <div className="grid grid-cols-3 gap-1 pt-1">
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() => void runGitAction("Pull", () => gitPull(activeProject.path, false))}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  title="git pull"
+                >
+                  <ArrowDown size={12} weight="bold" />
+                  <span>Pull</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() => void runGitAction("Push", () => gitPush(activeProject.path, false))}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  title="git push"
+                >
+                  <ArrowUp size={12} weight="bold" />
+                  <span>Push</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() => void runGitAction("Fetch", () => gitFetch(activeProject.path))}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  title="git fetch --all --prune"
+                >
+                  <ArrowsClockwise size={12} weight="bold" />
+                  <span>Fetch</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() => void runGitAction("Pull --rebase", () => gitPull(activeProject.path, true))}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  title="git pull --rebase"
+                >
+                  <span>Pull Rebase</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() => void runGitAction("Stash", () => gitStash(activeProject.path, false))}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  title="git stash push -u"
+                >
+                  <Archive size={12} weight="regular" />
+                  <span>Stash</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() => void runGitAction("Stash Pop", () => gitStash(activeProject.path, true))}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  title="git stash pop"
+                >
+                  <span>Pop</span>
+                </button>
+              </div>
+
+              {/* Rebase onto branch */}
+              <div className="flex items-center gap-1 pt-1">
+                <input
+                  value={rebaseTarget}
+                  onChange={(e) => setRebaseTarget(e.target.value)}
+                  placeholder="Rebase onto (e.g. main)"
+                  className="flex-1 h-7 px-2 rounded-md border mono-font text-[11px] outline-none"
+                  style={{
+                    borderColor: "var(--glass-border)",
+                    background: "var(--surface-base)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={!rebaseTarget.trim() || !!gitBusy}
+                  onClick={() =>
+                    void runGitAction(`Rebase ${rebaseTarget}`, () =>
+                      gitRebase(activeProject.path, rebaseTarget)
+                    )
+                  }
+                  className="h-7 px-2 rounded-md border text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                >
+                  Rebase
+                </button>
+                <button
+                  type="button"
+                  disabled={!!gitBusy}
+                  onClick={() =>
+                    void runGitAction("Rebase --abort", () =>
+                      gitRebase(activeProject.path, "--abort")
+                    )
+                  }
+                  title="Abort rebase"
+                  className="h-7 px-2 rounded-md border text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+                >
+                  Abort
+                </button>
+              </div>
+            </div>
+          )}
+
+          <AnimatePresence>
+            {gitFeedback && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                className="p-2 rounded-md border text-[11px] break-words"
+                style={{
+                  borderColor: gitFeedback.ok
+                    ? "rgba(76, 195, 138, 0.35)"
+                    : "rgba(229, 72, 77, 0.4)",
+                  background: "var(--surface-base)",
+                  color: gitFeedback.ok ? "var(--sem-positive)" : "var(--sem-negative)",
+                }}
+              >
+                {gitFeedback.text}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <button
+            type="button"
+            onClick={openDiffInCenter}
+            className="w-full h-7 flex items-center justify-center gap-1.5 rounded-md border text-[12px] font-medium hover:bg-white/5 transition-colors cursor-pointer"
+            style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+          >
+            <GitDiff size={14} weight="regular" />
+            <span>Working tree diff</span>
+          </button>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium pb-1 tabular-nums" style={{ color: "var(--text-muted)" }}>
+              <span>Changes ({gitOverview.changedFiles.length})</span>
+              {gitOverview.isRepo && activeProject?.path && gitOverview.changedFiles.length > 0 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void runGitAction("Stage all", () => gitStageFile(activeProject.path, "*"))}
+                    className="px-1.5 py-0.5 rounded hover:bg-white/8 cursor-pointer"
+                    title="Stage all changes"
+                  >
+                    + All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runGitAction("Unstage all", () => gitUnstageFile(activeProject.path, "*"))}
+                    className="px-1.5 py-0.5 rounded hover:bg-white/8 cursor-pointer"
+                    title="Unstage all changes"
+                  >
+                    − All
+                  </button>
+                </div>
+              )}
+            </div>
+            {gitOverview.changedFiles.map((f) => (
+              <div
+                key={f.path}
+                className="group w-full h-7 flex items-center justify-between gap-1 px-1.5 rounded-md text-[12px] hover:bg-white/5 transition-colors"
+              >
+                <button
+                  type="button"
+                  onClick={openDiffInCenter}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  <span className="w-4 text-center mono-font text-[11px] shrink-0" style={{ color: "var(--accent)" }}>
+                    {f.status || "M"}
+                  </span>
+                  <span className="truncate">{f.path}</span>
+                </button>
+                {activeProject?.path && (
+                  <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void runGitAction(`Stage ${f.path}`, () => gitStageFile(activeProject.path, f.path))}
+                      title="Stage file"
+                      className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <Plus size={11} weight="bold" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runGitAction(`Discard ${f.path}`, () => gitDiscardFile(activeProject.path, f.path))}
+                      title="Discard changes"
+                      className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 cursor-pointer"
+                      style={{ color: "var(--sem-warning)" }}
+                    >
+                      <ArrowCounterClockwise size={11} weight="bold" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {gitOverview.worktrees.length > 0 && (
+            <div className="space-y-1 pt-3 border-t" style={{ borderColor: "var(--glass-border)" }}>
+              <div className="text-[12px] font-medium pb-1 tabular-nums" style={{ color: "var(--text-muted)" }}>
+                Worktrees ({gitOverview.worktrees.length})
+              </div>
+              {gitOverview.worktrees.map((wt) => (
+                <div
+                  key={wt}
+                  className="text-[12px] mono-font truncate py-1"
+                  style={{ color: "var(--text-muted)" }}
+                  title={wt}
+                >
+                  {wt}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* VS Code Source Control Graph */}
+          <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--glass-border)" }}>
+            <button
+              type="button"
+              onClick={() => setGraphExpanded((v) => !v)}
+              className="w-full flex items-center justify-between text-[12px] font-medium cursor-pointer tabular-nums"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <span className="flex items-center gap-1">
+                {graphExpanded ? (
+                  <CaretDown size={13} weight="bold" />
+                ) : (
+                  <CaretRight size={13} weight="bold" />
+                )}
+                <span>Graph ({gitHistory.length})</span>
+              </span>
+            </button>
+            {graphExpanded && (
+              <Suspense fallback={<PanelFallback />}>
+                <GitHistoryGraph
+                  commits={gitHistory}
+                  selectedHash={selectedCommitHash}
+                  onSelectCommit={(hash) => void selectCommit(hash)}
+                />
+              </Suspense>
+            )}
+          </div>
+        </motion.div>
+      ) : (
+        <Suspense fallback={<PanelFallback />}>
+          <ExtensionsPanel
+            installed={installedExtensions}
+            themes={pluginThemes}
+            activeThemeId={activePluginThemeId}
+            searchResults={extSearchResults}
+            searching={extSearching}
+            installingId={extInstallingId}
+            error={extError}
+            onSearch={(q) => void searchExtensions(q)}
+            onInstallUrl={(item) => void installExtFromUrl(item)}
+            onInstallLocalVsix={() => void installExtLocal()}
+            onUninstall={(id) => void uninstallExt(id)}
+            onSelectTheme={setActivePluginThemeId}
+          />
+        </Suspense>
+      )}
+    </aside>
+  );
+}

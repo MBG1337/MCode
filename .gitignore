@@ -1,0 +1,16 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+*.tsbuildinfo
+
+# Excluded subprojects & local tooling
+website/
+.hallmark/
+.agents/
+.vscode/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

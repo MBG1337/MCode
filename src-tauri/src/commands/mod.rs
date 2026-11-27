@@ -1,0 +1,15 @@
+pub mod agents;
+pub mod ai;
+pub mod discord_rpc;
+pub mod extensions;
+pub mod fs_ops;
+pub mod git_native;
+pub mod github;
+pub mod local_history;
+pub mod lsp;
+pub mod palette;
+pub mod preview_proxy;
+pub mod pty;
+pub mod search_io;
+pub mod tools;
+pub mod watcher;
