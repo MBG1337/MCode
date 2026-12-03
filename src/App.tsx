@@ -130,6 +130,7 @@ export function App() {
       });
       void useAiStore.getState().initAiStore();
       void useIdeStore.getState().loadGithubProfile();
+      void useIdeStore.getState().checkUpdates(true);
     }, 450);
 
     let tabSyncTimer: number | undefined;

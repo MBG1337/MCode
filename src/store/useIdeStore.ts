@@ -3,9 +3,11 @@ import type { LeftSidebarTab } from "../components/ActivityBar";
 import type { TerminalSessionTab } from "../components/BottomDrawer";
 import type { SpecialCenterTab } from "../components/CenterWorkbench";
 import {
+  checkForUpdates,
   createFsEntry,
   createGitWorktree,
   detectWorkspaceTasks,
+  downloadAndInstallUpdate,
   ensureLspForFile,
   getCommitDetails,
   getGitHistory,
@@ -34,6 +36,7 @@ import {
   uninstallExtension,
   watchWorkspace,
   writeTextFile,
+  type UpdateCheckResult,
 } from "../types/tauri";
 import type {
   ActiveFileStats,
@@ -159,6 +162,10 @@ interface IdeState {
   rpcConfig: DiscordRpcConfig;
   rpcStatus: DiscordRpcStatus;
   githubProfile: GitHubProfile | null;
+  updateInfo: UpdateCheckResult | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  updateError: string | null;
 
   projects: ProjectEntry[];
   recentProjects: ProjectEntry[];
@@ -234,6 +241,8 @@ interface IdeState {
   loadGithubProfile: () => Promise<void>;
   signInGithubToken: (token: string) => Promise<GitHubProfile>;
   signOutGithub: () => Promise<void>;
+  checkUpdates: (silent?: boolean) => Promise<void>;
+  installUpdate: () => Promise<void>;
 
   toggleEcoMode: () => Promise<void>;
   initWorkspace: (cwd: string) => Promise<void>;
@@ -376,6 +385,10 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   rpcConfig: loadJson<DiscordRpcConfig>(RPC_STORAGE_KEY, DEFAULT_RPC_CONFIG),
   rpcStatus: { enabled: true, connected: false, message: "Connecting" },
   githubProfile: null,
+  updateInfo: null,
+  checkingUpdate: false,
+  installingUpdate: false,
+  updateError: null,
 
   projects: [],
   recentProjects: (() => {
@@ -528,6 +541,49 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   signOutGithub: async () => {
     await githubSignOut();
     set({ githubProfile: null });
+  },
+
+  checkUpdates: async (silent = true) => {
+    if (get().checkingUpdate) return;
+    set({ checkingUpdate: true, updateError: null });
+    try {
+      const info = await checkForUpdates();
+      set({ updateInfo: info, checkingUpdate: false });
+      if (info?.updateAvailable) {
+        get().pushToast(
+          `Update available: v${info.latestVersion}`,
+          "Click Update in the title bar or Settings → About to install.",
+          "info"
+        );
+      } else if (!silent && info) {
+        get().pushToast("MCode is up to date", `Running v${info.currentVersion}.`, "success");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ checkingUpdate: false, updateError: msg });
+      if (!silent) {
+        get().pushToast("Update check failed", msg.slice(0, 120), "warning");
+      }
+    }
+  },
+
+  installUpdate: async () => {
+    const info = get().updateInfo;
+    if (!info?.installerUrl || !info.installerName || get().installingUpdate) return;
+    set({ installingUpdate: true, updateError: null });
+    try {
+      await downloadAndInstallUpdate(info.installerUrl, info.installerName);
+      set({ installingUpdate: false });
+      get().pushToast(
+        `Installing MCode v${info.latestVersion}`,
+        "Installer launched. Follow the prompt to finish updating.",
+        "success"
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ installingUpdate: false, updateError: msg });
+      get().pushToast("Update install failed", msg.slice(0, 120), "warning");
+    }
   },
 
   toggleEcoMode: async () => {

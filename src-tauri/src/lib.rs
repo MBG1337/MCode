@@ -91,6 +91,8 @@ pub fn run() {
             commands::agents::list_installed_skills,
             commands::agents::install_skill,
             commands::agents::save_pasted_image,
+            commands::updater::check_for_updates,
+            commands::updater::download_and_install_update,
             commands::discord_rpc::update_discord_rpc,
             commands::discord_rpc::get_discord_rpc_status,
             commands::extensions::search_openvsx,

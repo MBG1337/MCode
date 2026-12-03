@@ -59,6 +59,7 @@ export function TitleBar({
   const bottomOpen = useIdeStore((s) => s.bottomOpen);
   const rightAiOpen = useIdeStore((s) => s.rightAiOpen);
   const ecoMode = useIdeStore((s) => s.ecoMode);
+  const updateInfo = useIdeStore((s) => s.updateInfo);
   const primaryTask = useIdeStore((s) => s.workspaceTasks[0] ?? null);
 
   const authMode = useAiStore((s) => s.authMode);
@@ -419,6 +420,21 @@ export function TitleBar({
           <Sparkle size={13} weight="duotone" style={{ color: "var(--accent)" }} />
           <span className="mono-font truncate max-w-28">{aiPillLabel}</span>
         </motion.button>
+
+        {updateInfo?.updateAvailable && (
+          <button
+            type="button"
+            onClick={() => setAppearanceOpen(true)}
+            title={`MCode v${updateInfo.latestVersion} is available — click to update`}
+            className="pressable h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+            style={{
+              background: "var(--accent)",
+              color: "#ffffff",
+            }}
+          >
+            <span>Update v{updateInfo.latestVersion}</span>
+          </button>
+        )}
 
         <button
           type="button"

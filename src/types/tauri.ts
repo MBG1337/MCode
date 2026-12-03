@@ -722,3 +722,26 @@ export async function wakatimeSendHeartbeat(params: {
   if (!isTauriRuntime()) return;
   return invoke<void>("wakatime_send_heartbeat", params);
 }
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  htmlUrl: string;
+  installerUrl: string | null;
+  installerName: string | null;
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<UpdateCheckResult>("check_for_updates");
+}
+
+export async function downloadAndInstallUpdate(
+  installerUrl: string,
+  installerName: string
+): Promise<string> {
+  return invoke<string>("download_and_install_update", { installerUrl, installerName });
+}

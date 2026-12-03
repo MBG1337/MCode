@@ -101,6 +101,12 @@ export function AppearanceStudio({
   const rpcStatus = useIdeStore((s) => s.rpcStatus);
   const general = useIdeStore((s) => s.generalSettings);
   const githubProfile = useIdeStore((s) => s.githubProfile);
+  const updateInfo = useIdeStore((s) => s.updateInfo);
+  const checkingUpdate = useIdeStore((s) => s.checkingUpdate);
+  const installingUpdate = useIdeStore((s) => s.installingUpdate);
+  const updateError = useIdeStore((s) => s.updateError);
+  const checkUpdates = useIdeStore((s) => s.checkUpdates);
+  const installUpdate = useIdeStore((s) => s.installUpdate);
 
   const onChange = useIdeStore((s) => s.setAppearance);
   const onChangeRpc = useIdeStore((s) => s.setRpcConfig);
@@ -1105,7 +1111,7 @@ export function AppearanceStudio({
                 <SettingsGroup title="About MCode">
                   <SettingsRow title="Version" description="Lightweight Tauri v2 + CodeMirror 6 IDE">
                     <span className="mono-font text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      v0.3.0
+                      v0.4.0
                     </span>
                   </SettingsRow>
                   <SettingsRow title="Author" description="Built with Rust, React, and TypeScript">
@@ -1113,6 +1119,44 @@ export function AppearanceStudio({
                       Made by MBG
                     </span>
                   </SettingsRow>
+                  <SettingsRow
+                    title="Updates"
+                    description={
+                      updateInfo?.updateAvailable
+                        ? `v${updateInfo.latestVersion} is available (current: v${updateInfo.currentVersion})`
+                        : updateInfo
+                        ? `Up to date (v${updateInfo.currentVersion})`
+                        : "Checks GitHub Releases automatically on startup."
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      {updateInfo?.updateAvailable && updateInfo.installerUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void installUpdate()}
+                          disabled={installingUpdate}
+                          className="h-7 px-3 rounded-lg text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                          style={{ background: "var(--accent)", color: "#ffffff" }}
+                        >
+                          {installingUpdate ? "Downloading…" : `Install v${updateInfo.latestVersion}`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void checkUpdates(false)}
+                        disabled={checkingUpdate}
+                        className="h-7 px-3 rounded-lg text-[12px] border hover:bg-[var(--hover)] cursor-pointer disabled:opacity-50"
+                        style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
+                      >
+                        {checkingUpdate ? "Checking…" : "Check for Updates"}
+                      </button>
+                    </div>
+                  </SettingsRow>
+                  {updateError && (
+                    <div className="px-4 py-2 text-[11.5px]" style={{ color: "#f87171" }}>
+                      {updateError}
+                    </div>
+                  )}
                 </SettingsGroup>
               )}
             </div>

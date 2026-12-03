@@ -2,6 +2,12 @@
 
 Changes to MCode are listed here by release.
 
+## [0.4.0] - 2026-12-04
+
+### Added
+- Built-in GitHub auto-updater (`check_for_updates`, `download_and_install_update`) that checks `MBG1337/MCode` releases on startup, shows an `Update` pill in the title bar when a newer version is out, and lets you download and launch the installer from Settings → About.
+- Windows `.msi` installer bundle alongside the `.exe` setup installer.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
