@@ -26,9 +26,19 @@ function detectLang(name?: string): string {
   if (lower.endsWith(".scss")) return "SCSS";
   if (lower.endsWith(".sass")) return "Sass";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "HTML";
+  if (lower.endsWith(".astro")) return "Astro";
   if (lower.endsWith(".md") || lower.endsWith(".mdx")) return "Markdown";
   if (lower.endsWith(".glb")) return "3D Model (GLB)";
   if (lower.endsWith(".gltf")) return "3D Model (glTF)";
+  if (lower.endsWith(".png")) return "PNG Image";
+  if (lower.endsWith(".webp")) return "WebP Image";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "JPEG Image";
+  if (lower.endsWith(".gif")) return "GIF Image";
+  if (lower.endsWith(".svg")) return "SVG Image";
+  if (lower.endsWith(".ico")) return "ICO Icon";
+  if (lower.endsWith(".avif")) return "AVIF Image";
+  if (lower.endsWith(".bmp")) return "Bitmap Image";
+  if (lower.endsWith(".tif") || lower.endsWith(".tiff")) return "TIFF Image";
   return "Text";
 }
 

@@ -370,6 +370,24 @@ export function is3dModelFile(nameOrPath?: string | null): boolean {
   return lower.endsWith(".glb") || lower.endsWith(".gltf");
 }
 
+export function isImageFile(nameOrPath?: string | null): boolean {
+  if (!nameOrPath) return false;
+  const lower = nameOrPath.toLowerCase();
+  return (
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".webp") ||
+    lower.endsWith(".gif") ||
+    lower.endsWith(".svg") ||
+    lower.endsWith(".bmp") ||
+    lower.endsWith(".ico") ||
+    lower.endsWith(".avif") ||
+    lower.endsWith(".tif") ||
+    lower.endsWith(".tiff")
+  );
+}
+
 export const useIdeStore = create<IdeState>((set, get) => ({
   appearance: initialAppearance,
   appearanceOpen: false,
@@ -714,7 +732,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
 
   syncOpenTabsFromDisk: async (skipWorkspaceRefresh = false) => {
-    const cleanTabs = get().openTabs.filter((t) => !t.isDirty && !is3dModelFile(t.name));
+    const cleanTabs = get().openTabs.filter(
+      (t) => !t.isDirty && !is3dModelFile(t.name) && !isImageFile(t.name)
+    );
     if (cleanTabs.length > 0) {
       const updates = await Promise.all(
         cleanTabs.map(async (tab) => {
@@ -837,7 +857,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }
 
     const fileName = name ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-    if (is3dModelFile(fileName)) {
+    if (is3dModelFile(fileName) || isImageFile(fileName)) {
       set((state) => ({
         openTabs: [
           ...state.openTabs,

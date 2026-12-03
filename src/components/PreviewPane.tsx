@@ -1,11 +1,27 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, FileCode2, Laptop, RefreshCw, Smartphone, Tablet } from "lucide-react";
 import { isHtmlPreviewFile, useIdeStore } from "../store/useIdeStore";
-import { ensurePreviewProxy } from "../types/tauri";
+import { ensurePreviewProxy, readTextFile } from "../types/tauri";
 
 type ViewportSize = "desktop" | "tablet" | "mobile";
 
 const QUICK_PORTS = [3000, 5173, 1420, 4321, 8080];
+
+function resolveRelativeAssetPath(baseFilePath: string, relRef: string): string | null {
+  const cleanRef = relRef.split("?")[0]?.split("#")[0]?.trim() ?? "";
+  if (!cleanRef || /^(https?:|data:|blob:|\/\/)/i.test(cleanRef)) return null;
+  const useBackslash = baseFilePath.includes("\\");
+  const baseParts = baseFilePath.replace(/\\/g, "/").split("/");
+  baseParts.pop(); // remove filename
+  const relParts = cleanRef.replace(/\\/g, "/").replace(/^\/+/, "").split("/");
+  for (const seg of relParts) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") baseParts.pop();
+    else baseParts.push(seg);
+  }
+  const joined = baseParts.join("/");
+  return useBackslash ? joined.replace(/\//g, "\\") : joined;
+}
 
 export function PreviewPane() {
   const detectedPreviewUrl = useIdeStore((s) => s.detectedPreviewUrl);
@@ -21,16 +37,74 @@ export function PreviewPane() {
     ? drafts[activeHtmlTab.path] ?? activeHtmlTab.savedContent
     : null;
 
+  const activeIsHtml = openTabs.some(
+    (t) => t.path === activeCenterTarget && isHtmlPreviewFile(t.name)
+  );
   const initialUrl = detectedPreviewUrl ?? "http://localhost:5173";
   const [mode, setMode] = useState<"url" | "html">(
-    !detectedPreviewUrl && activeHtmlTab ? "html" : "url"
+    activeHtmlTab && (activeIsHtml || !detectedPreviewUrl) ? "html" : "url"
   );
-  const [urlInput, setUrlInput] = useState(initialUrl);
+  const [urlInput, setUrlInput] = useState(
+    detectedPreviewUrl ?? (activeHtmlTab ? "" : "http://localhost:5173")
+  );
   const [activeUrl, setActiveUrl] = useState(initialUrl);
   const [proxiedUrl, setProxiedUrl] = useState(initialUrl);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportSize>("desktop");
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [inlinedHtml, setInlinedHtml] = useState<string | null>(htmlContent);
+
+  useEffect(() => {
+    if (mode !== "html" || htmlContent === null || !activeHtmlTab) {
+      setInlinedHtml(htmlContent);
+      return;
+    }
+    let cancelled = false;
+
+    const loadAssetText = async (relRef: string): Promise<string | null> => {
+      const targetPath = resolveRelativeAssetPath(activeHtmlTab.path, relRef);
+      if (!targetPath) return null;
+      if (drafts[targetPath] !== undefined) return drafts[targetPath];
+      try {
+        const res = await readTextFile(targetPath);
+        return res.content;
+      } catch {
+        return null;
+      }
+    };
+
+    const inlineAssets = async () => {
+      let out = htmlContent;
+      const linkMatches = [...out.matchAll(/<link\b[^>]*rel=["']?stylesheet["']?[^>]*>/gi)];
+      for (const m of linkMatches) {
+        const tag = m[0];
+        const hrefMatch = tag.match(/href=["']([^"']+)["']/i);
+        if (!hrefMatch) continue;
+        const css = await loadAssetText(hrefMatch[1]);
+        if (css !== null) {
+          out = out.replace(tag, `<style data-href="${hrefMatch[1]}">\n${css}\n</style>`);
+        }
+      }
+
+      const scriptMatches = [...out.matchAll(/<script\b[^>]*src=["']([^"']+)["'][^>]*>\s*<\/script>/gi)];
+      for (const m of scriptMatches) {
+        const tag = m[0];
+        const js = await loadAssetText(m[1]);
+        if (js !== null) {
+          out = out.replace(tag, `<script data-src="${m[1]}">\n${js}\n</script>`);
+        }
+      }
+
+      if (!cancelled) {
+        setInlinedHtml(out);
+      }
+    };
+
+    void inlineAssets();
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, htmlContent, activeHtmlTab?.path, drafts, reloadNonce]);
 
   useEffect(() => {
     if (detectedPreviewUrl) {
@@ -41,10 +115,12 @@ export function PreviewPane() {
   }, [detectedPreviewUrl]);
 
   useEffect(() => {
-    if (!detectedPreviewUrl && activeHtmlTab) {
+    if (activeIsHtml && activeHtmlTab) {
+      setMode("html");
+    } else if (!detectedPreviewUrl && activeHtmlTab) {
       setMode("html");
     }
-  }, [activeHtmlTab?.path, detectedPreviewUrl]);
+  }, [activeIsHtml, activeHtmlTab?.path, detectedPreviewUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -233,10 +309,10 @@ export function PreviewPane() {
             borderColor: "var(--line)",
           }}
         >
-          {mode === "html" && htmlContent !== null ? (
+          {mode === "html" && inlinedHtml !== null ? (
             <iframe
               key={`html-${activeHtmlTab?.path}-${reloadNonce}`}
-              srcDoc={htmlContent}
+              srcDoc={inlinedHtml}
               title="MCode HTML preview"
               sandbox="allow-scripts allow-forms allow-modals"
               className="w-full h-full border-0"

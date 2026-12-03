@@ -2,6 +2,17 @@
 
 Changes to MCode are listed here by release.
 
+## [0.5.0] - 2026-12-04
+
+### Added
+- Built-in image viewer (`ImageViewerPane`) supporting PNG, JPEG, WebP, SVG, GIF, ICO, BMP, AVIF, and TIFF files with zoom (`+`, `-`, wheel, Fit/100%), 90-degree rotation, checkerboard transparency toggle, natural dimensions, and file size readout.
+- Syntax highlighting and status bar support for `.astro` files.
+- Full native file management inside the Explorer: inline New File and New Folder creation, Cut, Copy, Paste, Duplicate, inline Rename, two-click Delete confirmation, Copy Path, Copy Relative Path, Reveal in File Explorer, and drag-and-drop moving across folders (`copy_entry` command in Rust).
+- Custom glassmorphic right-click menu in the code editor (`Cut`, `Copy`, `Paste`, `Select All`, `Find in File`, `Toggle Comment`).
+
+### Changed
+- Disabled the default WebView2 browser context menu (`Back`, `Refresh`, `Save as`, `Print`, `More tools`) globally so right-clicking always uses MCode's own menus.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added

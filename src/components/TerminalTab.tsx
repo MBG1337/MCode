@@ -82,15 +82,18 @@ export function TerminalTab({
       unlistenOut = await listenPtyOutput(({ id, data }) => {
         if (id === ptyIdRef.current) {
           term.write(data);
-          // Detect localhost / 127.0.0.1 / 0.0.0.0 dev server URLs to surface Preview automatically
+          // Detect localhost / 127.0.0.1 / 0.0.0.0 dev server URLs (with or without http://)
           const clean = data.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
           const match = clean.match(
-            /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})(?:\/[^\s"'<>)\]]*)?/i
+            /(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})(?:\/[^\s"'<>)\]]*)?/i
           );
           if (match) {
-            const normalized = match[0]
+            let normalized = match[0]
               .replace("://0.0.0.0:", "://localhost:")
               .replace("://[::1]:", "://localhost:");
+            if (!/^https?:\/\//i.test(normalized)) {
+              normalized = `http://${normalized.replace(/^0\.0\.0\.0:/, "localhost:")}`;
+            }
             const cur = useIdeStore.getState().detectedPreviewUrl;
             if (cur !== normalized) {
               useIdeStore.getState().setDetectedPreviewUrl(normalized);

@@ -2,7 +2,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { Columns2, FileCode2, GitCompare, Globe, Save, X } from "lucide-react";
 import { spring } from "../lib/motion";
-import { is3dModelFile, isHtmlPreviewFile, useIdeStore } from "../store/useIdeStore";
+import { is3dModelFile, isHtmlPreviewFile, isImageFile, useIdeStore } from "../store/useIdeStore";
 import { CodeMirrorWorkbenchEditor } from "./CodeMirrorWorkbenchEditor";
 import { WelcomeScreen } from "./WelcomeScreen";
 
@@ -14,6 +14,9 @@ const PreviewPane = lazy(() =>
 );
 const GlbViewerPane = lazy(() =>
   import("./GlbViewerPane").then((m) => ({ default: m.GlbViewerPane }))
+);
+const ImageViewerPane = lazy(() =>
+  import("./ImageViewerPane").then((m) => ({ default: m.ImageViewerPane }))
 );
 
 export type SpecialCenterTab = "diff" | "preview";
@@ -258,6 +261,10 @@ export function CenterWorkbench() {
             is3dModelFile(activeFile.name) ? (
               <Suspense fallback={<CenterPanelFallback />}>
                 <GlbViewerPane filePath={activeFile.path} fileName={activeFile.name} />
+              </Suspense>
+            ) : isImageFile(activeFile.name) ? (
+              <Suspense fallback={<CenterPanelFallback />}>
+                <ImageViewerPane filePath={activeFile.path} fileName={activeFile.name} />
               </Suspense>
             ) : (
               <CodeMirrorWorkbenchEditor

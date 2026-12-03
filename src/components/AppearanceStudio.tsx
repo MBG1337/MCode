@@ -1111,7 +1111,7 @@ export function AppearanceStudio({
                 <SettingsGroup title="About MCode">
                   <SettingsRow title="Version" description="Lightweight Tauri v2 + CodeMirror 6 IDE">
                     <span className="mono-font text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      v0.4.0
+                      v0.5.0
                     </span>
                   </SettingsRow>
                   <SettingsRow title="Author" description="Built with Rust, React, and TypeScript">

@@ -6,24 +6,32 @@ import {
   ArrowCounterClockwise,
   ArrowDown,
   ArrowsClockwise,
+  ArrowSquareOut,
   ArrowUp,
   CaretDown,
   CaretRight,
   Check,
+  ClipboardText,
   ClockCounterClockwise,
+  Copy,
   FileCode,
   FilePlus,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GitCommit,
   GitDiff,
   GitFork,
+  PencilSimple,
   Plus,
+  Scissors,
+  Trash,
 } from "@phosphor-icons/react";
 import { spring } from "../lib/motion";
 import { useIdeStore } from "../store/useIdeStore";
 import {
+  copyFsEntry,
   createFsEntry,
   deleteFsEntry,
   gitCheckoutBranch,
@@ -117,13 +125,20 @@ export function LeftExplorerBar() {
   const uninstallExt = useIdeStore((s) => s.uninstallExt);
   const setActivePluginThemeId = useIdeStore((s) => s.setActivePluginThemeId);
 
-  const [creatingFile, setCreatingFile] = useState(false);
-  const [newFileName, setNewFileName] = useState("");
+  const [creatingKind, setCreatingKind] = useState<"file" | "folder" | null>(null);
+  const [newEntryName, setNewEntryName] = useState("");
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
+    node: FileNode | null;
+  } | null>(null);
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
+  const [clipboard, setClipboard] = useState<{
+    mode: "cut" | "copy";
     node: FileNode;
   } | null>(null);
+  const [draggedNode, setDraggedNode] = useState<FileNode | null>(null);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [graphExpanded, setGraphExpanded] = useState(true);
@@ -227,15 +242,32 @@ export function LeftExplorerBar() {
 
         <div className="flex items-center gap-0.5 shrink-0">
           {activeTab === "explorer" && (
-            <button
-              type="button"
-              onClick={() => setCreatingFile((v) => !v)}
-              title="New file"
-              className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <FilePlus size={15} weight="regular" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingKind((k) => (k === "file" ? null : "file"));
+                  setNewEntryName("");
+                }}
+                title="New file"
+                className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+                style={{ color: creatingKind === "file" ? "var(--accent)" : "var(--text-muted)" }}
+              >
+                <FilePlus size={15} weight="regular" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingKind((k) => (k === "folder" ? null : "folder"));
+                  setNewEntryName("");
+                }}
+                title="New folder"
+                className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+                style={{ color: creatingKind === "folder" ? "var(--accent)" : "var(--text-muted)" }}
+              >
+                <FolderPlus size={15} weight="regular" />
+              </button>
+            </>
           )}
           {(activeTab === "explorer" || activeTab === "git") && (
             <button
@@ -274,25 +306,34 @@ export function LeftExplorerBar() {
             </div>
           )}
 
-          {creatingFile && (
+          {creatingKind && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const name = newFileName.trim();
-                if (name) {
-                  void createFile(name);
-                  setNewFileName("");
-                  setCreatingFile(false);
+                const name = newEntryName.trim();
+                if (name && activeProject?.path) {
+                  if (creatingKind === "file") {
+                    void createFile(name);
+                  } else {
+                    const sep = activeProject.path.includes("\\") ? "\\" : "/";
+                    const full = `${activeProject.path}${sep}${name.replace(/^[/\\]+/, "").replace(/\//g, sep)}`;
+                    void createFsEntry(full, true).then(() => refreshWorkspace(activeProject.path));
+                  }
+                  setNewEntryName("");
+                  setCreatingKind(null);
                 }
               }}
-              className="p-2 border-b"
+              className="p-2 border-b flex items-center gap-1.5"
               style={{ borderColor: "var(--line)" }}
             >
               <input
                 autoFocus
-                value={newFileName}
-                onChange={(e) => setNewFileName(e.target.value)}
-                placeholder="path/file.ts"
+                value={newEntryName}
+                onChange={(e) => setNewEntryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setCreatingKind(null);
+                }}
+                placeholder={creatingKind === "file" ? "src/newFile.ts" : "src/newFolder"}
                 className="w-full h-8 px-2 rounded-md text-[12px] mono-font border outline-none"
                 style={{
                   borderColor: "var(--accent-border)",
@@ -308,6 +349,30 @@ export function LeftExplorerBar() {
             onClick={() => {
               if (contextMenu) setContextMenu(null);
             }}
+            onContextMenu={(e) => {
+              if ((e.target as HTMLElement).closest("button")) return;
+              e.preventDefault();
+              setConfirmDeletePath(null);
+              setContextMenu({ x: e.clientX, y: e.clientY, node: null });
+            }}
+            onDragOver={(e) => {
+              if (!draggedNode || !activeProject?.path) return;
+              e.preventDefault();
+              setDropTargetPath(activeProject.path);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (!draggedNode || !activeProject?.path) return;
+              const sep = activeProject.path.includes("\\") ? "\\" : "/";
+              const targetPath = `${activeProject.path}${sep}${draggedNode.name}`;
+              if (targetPath !== draggedNode.path) {
+                void renameFsEntry(draggedNode.path, targetPath).then(() =>
+                  refreshWorkspace(activeProject.path)
+                );
+              }
+              setDraggedNode(null);
+              setDropTargetPath(null);
+            }}
             className="flex-1 min-h-0 overflow-y-auto p-1"
           >
             <div
@@ -322,6 +387,8 @@ export function LeftExplorerBar() {
                 const isOpen = !!expandedDirs[node.path];
                 const isActive = activeFilePath === node.path;
                 const isRenaming = renamingPath === node.path;
+                const isCut = clipboard?.mode === "cut" && clipboard.node.path === node.path;
+                const isDropOver = node.isDir && dropTargetPath === node.path;
 
                 if (isRenaming) {
                   return (
@@ -374,6 +441,36 @@ export function LeftExplorerBar() {
                   <button
                     key={node.path}
                     type="button"
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedNode(node);
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragEnd={() => {
+                      setDraggedNode(null);
+                      setDropTargetPath(null);
+                    }}
+                    onDragOver={(e) => {
+                      if (!draggedNode || !node.isDir || draggedNode.path === node.path) return;
+                      if (node.path.startsWith(draggedNode.path + "\\") || node.path.startsWith(draggedNode.path + "/")) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDropTargetPath(node.path);
+                    }}
+                    onDrop={(e) => {
+                      if (!draggedNode || !node.isDir || draggedNode.path === node.path) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const sep = node.path.includes("\\") ? "\\" : "/";
+                      const dest = `${node.path}${sep}${draggedNode.name}`;
+                      if (dest !== draggedNode.path) {
+                        void renameFsEntry(draggedNode.path, dest).then(() => {
+                          if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                        });
+                      }
+                      setDraggedNode(null);
+                      setDropTargetPath(null);
+                    }}
                     onClick={() =>
                       node.isDir
                         ? void toggleTreeDir(node.path)
@@ -381,6 +478,8 @@ export function LeftExplorerBar() {
                     }
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
+                      setConfirmDeletePath(null);
                       setContextMenu({ x: e.clientX, y: e.clientY, node });
                     }}
                     style={{
@@ -391,11 +490,15 @@ export function LeftExplorerBar() {
                       height: `${vRow.size}px`,
                       transform: `translateY(${vRow.start}px)`,
                       paddingLeft: `${8 + depth * 12}px`,
-                      background: isActive ? "var(--accent-soft)" : "transparent",
-                      boxShadow: isActive
-                        ? "inset 2px 0 0 var(--accent)"
-                        : "none",
+                      background: isDropOver
+                        ? "var(--accent-soft)"
+                        : isActive
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                      outline: isDropOver ? "1px solid var(--accent-border)" : "none",
+                      boxShadow: isActive ? "inset 2px 0 0 var(--accent)" : "none",
                       color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
+                      opacity: isCut ? 0.45 : 1,
                     }}
                     className="flex items-center gap-2 pr-2 rounded-lg text-[13px] text-left hover:bg-[var(--hover)] transition-colors cursor-pointer"
                   >
@@ -440,102 +543,189 @@ export function LeftExplorerBar() {
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
-                  left: Math.min(contextMenu.x, window.innerWidth - 210),
-                  top: Math.min(contextMenu.y, window.innerHeight - 230),
+                  left: Math.min(contextMenu.x, window.innerWidth - 236),
+                  top: Math.min(contextMenu.y, window.innerHeight - 340),
                   borderColor: "var(--line)",
                 }}
-                className="fixed w-48 p-1.5 rounded-xl border mcode-glass-popover shadow-2xl text-[12px] space-y-0.5"
+                className="fixed w-56 p-1.5 rounded-xl border mcode-glass-popover shadow-2xl text-[12px] space-y-0.5"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    const baseDir = contextMenu.node.isDir
-                      ? contextMenu.node.path
-                      : contextMenu.node.path.slice(0, Math.max(contextMenu.node.path.lastIndexOf("\\"), contextMenu.node.path.lastIndexOf("/")));
-                    const relPrefix = activeProject?.path
+                {(() => {
+                  const targetNode = contextMenu.node;
+                  const baseDir = targetNode
+                    ? targetNode.isDir
+                      ? targetNode.path
+                      : targetNode.path.slice(0, Math.max(targetNode.path.lastIndexOf("\\"), targetNode.path.lastIndexOf("/")))
+                    : activeProject?.path ?? "";
+                  const relPrefix =
+                    activeProject?.path && baseDir
                       ? baseDir.replace(activeProject.path, "").replace(/^[\\/]+/, "")
                       : "";
-                    setNewFileName(relPrefix ? `${relPrefix.replace(/\\/g, "/")}/` : "");
-                    setCreatingFile(true);
-                    setContextMenu(null);
-                  }}
-                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  New File…
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const baseDir = contextMenu.node.isDir
-                      ? contextMenu.node.path
-                      : contextMenu.node.path.slice(0, Math.max(contextMenu.node.path.lastIndexOf("\\"), contextMenu.node.path.lastIndexOf("/")));
-                    const sep = baseDir.includes("\\") ? "\\" : "/";
-                    const folderName = window.prompt("New folder name:");
-                    if (folderName?.trim()) {
-                      void createFsEntry(`${baseDir}${sep}${folderName.trim()}`, true).then(() => {
-                        if (activeProject?.path) void refreshWorkspace(activeProject.path);
-                      });
+                  const sep = baseDir.includes("\\") ? "\\" : "/";
+
+                  const pasteIntoBase = async () => {
+                    if (!clipboard || !baseDir) return;
+                    const src = clipboard.node;
+                    const dot = src.name.lastIndexOf(".");
+                    const sameDir =
+                      src.path.slice(0, Math.max(src.path.lastIndexOf("\\"), src.path.lastIndexOf("/"))) === baseDir;
+                    const destName = sameDir
+                      ? dot > 0 && !src.isDir
+                        ? `${src.name.slice(0, dot)} copy${src.name.slice(dot)}`
+                        : `${src.name} copy`
+                      : src.name;
+                    const destPath = `${baseDir}${sep}${destName}`;
+                    if (clipboard.mode === "cut") {
+                      await renameFsEntry(src.path, destPath);
+                      setClipboard(null);
+                    } else {
+                      await copyFsEntry(src.path, destPath);
                     }
-                    setContextMenu(null);
-                  }}
-                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  New Folder…
-                </button>
-                <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRenamingPath(contextMenu.node.path);
-                    setRenameValue(contextMenu.node.name);
-                    setContextMenu(null);
-                  }}
-                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Rename
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = contextMenu.node;
-                    setContextMenu(null);
-                    if (window.confirm(`Delete "${target.name}"?`)) {
-                      void deleteFsEntry(target.path).then(() => {
-                        if (activeProject?.path) void refreshWorkspace(activeProject.path);
-                      });
-                    }
-                  }}
-                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ color: "#f87171" }}
-                >
-                  Delete
-                </button>
-                <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(contextMenu.node.path);
-                    setContextMenu(null);
-                  }}
-                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Copy Path
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void revealInExplorer(contextMenu.node.path);
-                    setContextMenu(null);
-                  }}
-                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Reveal in File Explorer
-                </button>
+                    if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                  };
+
+                  return (
+                    <>
+                      <CtxBtn
+                        icon={<FilePlus size={14} />}
+                        label="New File…"
+                        onClick={() => {
+                          setNewEntryName(relPrefix ? `${relPrefix.replace(/\\/g, "/")}/` : "");
+                          setCreatingKind("file");
+                          setContextMenu(null);
+                        }}
+                      />
+                      <CtxBtn
+                        icon={<FolderPlus size={14} />}
+                        label="New Folder…"
+                        onClick={() => {
+                          setNewEntryName(relPrefix ? `${relPrefix.replace(/\\/g, "/")}/` : "");
+                          setCreatingKind("folder");
+                          setContextMenu(null);
+                        }}
+                      />
+
+                      {targetNode && (
+                        <>
+                          <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+                          <CtxBtn
+                            icon={<Scissors size={14} />}
+                            label="Cut"
+                            shortcut="Ctrl+X"
+                            onClick={() => {
+                              setClipboard({ mode: "cut", node: targetNode });
+                              setContextMenu(null);
+                            }}
+                          />
+                          <CtxBtn
+                            icon={<Copy size={14} />}
+                            label="Copy"
+                            shortcut="Ctrl+C"
+                            onClick={() => {
+                              setClipboard({ mode: "copy", node: targetNode });
+                              setContextMenu(null);
+                            }}
+                          />
+                        </>
+                      )}
+
+                      {clipboard && (
+                        <CtxBtn
+                          icon={<ClipboardText size={14} />}
+                          label={`Paste "${clipboard.node.name}"`}
+                          shortcut="Ctrl+V"
+                          onClick={() => {
+                            void pasteIntoBase();
+                            setContextMenu(null);
+                          }}
+                        />
+                      )}
+
+                      {targetNode && (
+                        <>
+                          <CtxBtn
+                            icon={<Copy size={14} />}
+                            label="Duplicate"
+                            onClick={() => {
+                              const parent = targetNode.path.slice(
+                                0,
+                                Math.max(targetNode.path.lastIndexOf("\\"), targetNode.path.lastIndexOf("/"))
+                              );
+                              const dot = targetNode.name.lastIndexOf(".");
+                              const dupName =
+                                dot > 0 && !targetNode.isDir
+                                  ? `${targetNode.name.slice(0, dot)} copy${targetNode.name.slice(dot)}`
+                                  : `${targetNode.name} copy`;
+                              void copyFsEntry(targetNode.path, `${parent}${sep}${dupName}`).then(() => {
+                                if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                              });
+                              setContextMenu(null);
+                            }}
+                          />
+                          <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+                          <CtxBtn
+                            icon={<PencilSimple size={14} />}
+                            label="Rename"
+                            shortcut="F2"
+                            onClick={() => {
+                              setRenamingPath(targetNode.path);
+                              setRenameValue(targetNode.name);
+                              setContextMenu(null);
+                            }}
+                          />
+                          <CtxBtn
+                            icon={<Trash size={14} />}
+                            label={
+                              confirmDeletePath === targetNode.path
+                                ? `Confirm Delete "${targetNode.name}"`
+                                : "Delete"
+                            }
+                            shortcut="Del"
+                            danger
+                            onClick={() => {
+                              if (confirmDeletePath !== targetNode.path) {
+                                setConfirmDeletePath(targetNode.path);
+                                return;
+                              }
+                              setContextMenu(null);
+                              setConfirmDeletePath(null);
+                              void deleteFsEntry(targetNode.path).then(() => {
+                                if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                              });
+                            }}
+                          />
+                          <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+                          <CtxBtn
+                            icon={<Copy size={14} />}
+                            label="Copy Path"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(targetNode.path);
+                              setContextMenu(null);
+                            }}
+                          />
+                          <CtxBtn
+                            icon={<Copy size={14} />}
+                            label="Copy Relative Path"
+                            onClick={() => {
+                              const rel = activeProject?.path
+                                ? targetNode.path.replace(activeProject.path, "").replace(/^[\\/]+/, "")
+                                : targetNode.path;
+                              void navigator.clipboard?.writeText(rel);
+                              setContextMenu(null);
+                            }}
+                          />
+                          <CtxBtn
+                            icon={<ArrowSquareOut size={14} />}
+                            label="Reveal in File Explorer"
+                            onClick={() => {
+                              void revealInExplorer(targetNode.path);
+                              setContextMenu(null);
+                            }}
+                          />
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -1053,5 +1243,38 @@ export function LeftExplorerBar() {
         </Suspense>
       )}
     </aside>
+  );
+}
+
+function CtxBtn({
+  icon,
+  label,
+  shortcut,
+  danger,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  shortcut?: string;
+  danger?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-[var(--hover)] transition-colors cursor-pointer"
+      style={{ color: danger ? "#f87171" : "var(--text-primary)" }}
+    >
+      <span className="flex items-center gap-2 min-w-0">
+        <span className="shrink-0 opacity-75">{icon}</span>
+        <span className="truncate">{label}</span>
+      </span>
+      {shortcut && (
+        <span className="text-[10.5px] mono-font shrink-0" style={{ color: "var(--text-muted)" }}>
+          {shortcut}
+        </span>
+      )}
+    </button>
   );
 }

@@ -23,6 +23,7 @@ import { forEachDiagnostic, type Diagnostic } from "@codemirror/lint";
 import { unifiedMergeView } from "@codemirror/merge";
 import {
   highlightSelectionMatches,
+  openSearchPanel,
   search,
   searchKeymap,
   selectNextOccurrence,
@@ -109,6 +110,7 @@ export function inferLanguageId(
   if (lower.endsWith(".scss")) return "scss";
   if (lower.endsWith(".sass")) return "sass";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".astro")) return "astro";
   if (lower.endsWith(".md") || lower.endsWith(".mdx")) return "markdown";
   return "plaintext";
 }
@@ -205,7 +207,8 @@ async function loadLanguageExtension(languageId: string): Promise<Extension | nu
       loaded = m.sass({ indented: true });
       break;
     }
-    case "html": {
+    case "html":
+    case "astro": {
       const m = await import("@codemirror/lang-html");
       loaded = m.html();
       break;
@@ -632,6 +635,7 @@ export function CodeMirrorWorkbenchEditor({
   const tabCompartment = useMemo(() => new Compartment(), []);
   const blameTimerRef = useRef<number | null>(null);
   const [codeAction, setCodeAction] = useState<CodeActionMenuState | null>(null);
+  const [editorCtx, setEditorCtx] = useState<{ x: number; y: number } | null>(null);
 
   const languageId = useMemo(
     () => inferLanguageId(fileName, languageByExt),
@@ -846,6 +850,11 @@ export function CodeMirrorWorkbenchEditor({
       className="h-full overflow-hidden select-text relative flex flex-col"
       onClick={() => {
         if (codeAction) setCodeAction(null);
+        if (editorCtx) setEditorCtx(null);
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setEditorCtx({ x: e.clientX, y: e.clientY });
       }}
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -956,6 +965,131 @@ export function CodeMirrorWorkbenchEditor({
             <Wand2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
             <span className="truncate">Ask AI: Fix error on line {codeAction.line}</span>
           </button>
+        </div>
+      )}
+
+      {editorCtx && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setEditorCtx(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setEditorCtx(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: Math.min(editorCtx.x, window.innerWidth - 220),
+              top: Math.min(editorCtx.y, window.innerHeight - 250),
+              borderColor: "var(--line)",
+            }}
+            className="fixed w-52 p-1.5 rounded-xl border mcode-glass-popover shadow-2xl text-[12px] space-y-0.5"
+          >
+            {[
+              {
+                label: "Cut",
+                shortcut: "Ctrl+X",
+                run: () => {
+                  const view = viewRef.current;
+                  if (!view) return;
+                  const { from, to } = view.state.selection.main;
+                  if (from === to) return;
+                  const sel = view.state.sliceDoc(from, to);
+                  void navigator.clipboard?.writeText(sel);
+                  view.dispatch({ changes: { from, to, insert: "" } });
+                  view.focus();
+                },
+              },
+              {
+                label: "Copy",
+                shortcut: "Ctrl+C",
+                run: () => {
+                  const view = viewRef.current;
+                  if (!view) return;
+                  const { from, to } = view.state.selection.main;
+                  if (from === to) return;
+                  void navigator.clipboard?.writeText(view.state.sliceDoc(from, to));
+                  view.focus();
+                },
+              },
+              {
+                label: "Paste",
+                shortcut: "Ctrl+V",
+                run: () => {
+                  const view = viewRef.current;
+                  if (!view) return;
+                  void navigator.clipboard?.readText().then((txt) => {
+                    if (!txt) return;
+                    const { from, to } = view.state.selection.main;
+                    view.dispatch({ changes: { from, to, insert: txt } });
+                    view.focus();
+                  });
+                },
+              },
+              {
+                label: "Select All",
+                shortcut: "Ctrl+A",
+                run: () => {
+                  const view = viewRef.current;
+                  if (!view) return;
+                  view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+                  view.focus();
+                },
+              },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  item.run();
+                  setEditorCtx(null);
+                }}
+                className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>{item.label}</span>
+                <span className="text-[10.5px] mono-font" style={{ color: "var(--text-muted)" }}>
+                  {item.shortcut}
+                </span>
+              </button>
+            ))}
+            <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+            <button
+              type="button"
+              onClick={() => {
+                if (viewRef.current) {
+                  openSearchPanel(viewRef.current);
+                  viewRef.current.focus();
+                }
+                setEditorCtx(null);
+              }}
+              className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--hover)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <span>Find in File</span>
+              <span className="text-[10.5px] mono-font" style={{ color: "var(--text-muted)" }}>
+                Ctrl+F
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (viewRef.current) {
+                  toggleComment(viewRef.current);
+                  viewRef.current.focus();
+                }
+                setEditorCtx(null);
+              }}
+              className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--hover)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <span>Toggle Comment</span>
+              <span className="text-[10.5px] mono-font" style={{ color: "var(--text-muted)" }}>
+                Ctrl+/
+              </span>
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -356,6 +356,53 @@ pub async fn reveal_in_explorer(
     Ok(())
 }
 
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("Failed creating directory: {e}"))?;
+    let entries = fs::read_dir(src).map_err(|e| format!("Failed reading directory: {e}"))?;
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).map_err(|e| format!("Failed copying file: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn copy_entry(
+    state: State<'_, WorkspaceRegistry>,
+    src_path: String,
+    dst_path: String,
+) -> Result<(), String> {
+    check_path_in_workspaces(&state, Path::new(&src_path))?;
+    check_path_in_workspaces(&state, Path::new(&dst_path))?;
+    tokio::task::spawn_blocking(move || {
+        let src = PathBuf::from(&src_path);
+        let dst = PathBuf::from(&dst_path);
+        if !src.exists() {
+            return Err("Source path does not exist".to_string());
+        }
+        if dst.exists() {
+            return Err("Target path already exists".to_string());
+        }
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating parent dirs: {e}"))?;
+        }
+        if src.is_dir() {
+            copy_dir_recursive(&src, &dst)
+        } else {
+            fs::copy(&src, &dst)
+                .map(|_| ())
+                .map_err(|e| format!("Failed copying file: {e}"))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn get_git_overview(repo_path: String) -> Result<GitOverview, String> {
     tokio::task::spawn_blocking(move || {

@@ -33,6 +33,7 @@ pub fn run() {
             commands::fs_ops::write_text_file,
             commands::fs_ops::create_entry,
             commands::fs_ops::rename_entry,
+            commands::fs_ops::copy_entry,
             commands::fs_ops::delete_entry,
             commands::fs_ops::reveal_in_explorer,
             commands::fs_ops::get_git_overview,

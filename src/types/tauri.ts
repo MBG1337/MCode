@@ -156,6 +156,10 @@ export async function renameFsEntry(oldPath: string, newPath: string): Promise<v
   return invoke<void>("rename_entry", { oldPath, newPath });
 }
 
+export async function copyFsEntry(srcPath: string, dstPath: string): Promise<void> {
+  return invoke<void>("copy_entry", { srcPath, dstPath });
+}
+
 export async function deleteFsEntry(path: string): Promise<void> {
   return invoke<void>("delete_entry", { path });
 }
