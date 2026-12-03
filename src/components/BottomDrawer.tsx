@@ -54,17 +54,13 @@ export function BottomDrawer() {
 
   return (
     <section
-      style={{
-        height,
-        borderColor: "var(--glass-border)",
-        background: "var(--surface-sidebar)",
-      }}
-      className="shrink-0 border-t flex flex-col overflow-hidden"
+      style={{ height }}
+      className="shrink-0 mcode-region-recessed flex flex-col overflow-hidden"
     >
-      {/* Drawer Header (h-9 = 36px) */}
+      {/* Drawer header */}
       <div
-        className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0"
-        style={{ borderColor: "var(--glass-border)" }}
+        className="h-10 px-2 border-b flex items-center justify-between gap-2 shrink-0"
+        style={{ borderColor: "var(--line)" }}
       >
         <div className="flex items-center gap-1 tabular-nums">
           <DrawerTabBtn
@@ -96,10 +92,11 @@ export function BottomDrawer() {
                   <div
                     key={tab.id}
                     onClick={() => selectTerminal(tab.id)}
-                    className="h-7 flex items-center gap-2 px-2 rounded-md text-[12px] cursor-pointer transition-colors"
+                    className="h-7 flex items-center gap-2 px-2.5 rounded-lg text-[12px] cursor-pointer hover:bg-[var(--hover)]"
                     style={{
-                      background: active ? "var(--surface-elevated)" : "transparent",
+                      background: active ? "var(--pressed)" : "transparent",
                       color: active ? "var(--text-primary)" : "var(--text-muted)",
+                      boxShadow: active ? "inset 0 0 0 1px var(--line)" : "none",
                     }}
                   >
                     <span>{tab.title}</span>
@@ -122,7 +119,7 @@ export function BottomDrawer() {
                 type="button"
                 onClick={addTerminal}
                 title="New terminal"
-                className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors cursor-pointer"
+                className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
                 <Plus className="w-4 h-4" strokeWidth={1.5} />
@@ -136,7 +133,7 @@ export function BottomDrawer() {
                 type="button"
                 onClick={() => setSeverityFilter((f) => (f === "all" ? "errors" : "all"))}
                 className="h-7 px-2 rounded-md text-[12px] border transition-colors cursor-pointer"
-                style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+                style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
               >
                 {severityFilter === "all" ? "All" : "Errors only"}
               </button>
@@ -144,8 +141,8 @@ export function BottomDrawer() {
                 type="button"
                 onClick={() => void runEslintScan()}
                 disabled={lintLoading}
-                className="h-7 flex items-center gap-1 px-2 rounded-md text-[12px] border hover:bg-white/5 transition-colors cursor-pointer"
-                style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+                className="h-7 flex items-center gap-1 px-2 rounded-md text-[12px] border hover:bg-[var(--hover)] transition-colors cursor-pointer"
+                style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
               >
                 <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span>{lintLoading ? "Scanning" : "Run ESLint"}</span>
@@ -157,7 +154,7 @@ export function BottomDrawer() {
             type="button"
             onClick={() => setBottomOpen(false)}
             title="Close panel"
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" strokeWidth={1.5} />
@@ -207,7 +204,7 @@ export function BottomDrawer() {
                 key={`${d.filePath}-${d.line}-${idx}`}
                 type="button"
                 onClick={() => void openFile(d.filePath)}
-                className="w-full t3-card px-3 py-2 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-white/4"
+                className="w-full t3-card px-3 py-2 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--hover)]"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -249,8 +246,8 @@ export function BottomDrawer() {
                     key={action.label}
                     type="button"
                     onClick={() => runInTerminal(action.cmd)}
-                    className="h-7 flex items-center gap-2 px-2 rounded-md border cursor-pointer hover:bg-white/6 transition-colors mono-font text-[12px]"
-                    style={{ borderColor: "var(--glass-border)", background: "var(--surface-base)" }}
+                    className="h-7 flex items-center gap-2 px-2 rounded-md border cursor-pointer hover:bg-[var(--hover)] transition-colors mono-font text-[12px]"
+                    style={{ borderColor: "var(--line)", background: "var(--surface-base)" }}
                   >
                     <Play className="w-3.5 h-3.5" strokeWidth={1.5} style={{ color: "var(--text-muted)" }} />
                     <span>{action.label}</span>
@@ -268,7 +265,7 @@ export function BottomDrawer() {
                     title={t.path ?? "Missing"}
                     className="h-7 px-2 rounded-md border mono-font text-[12px] inline-flex items-center gap-2"
                     style={{
-                      borderColor: "var(--glass-border)",
+                      borderColor: "var(--line)",
                       color: t.available ? "var(--text-primary)" : "var(--text-muted)",
                     }}
                   >
@@ -303,10 +300,11 @@ function DrawerTabBtn({
     <button
       type="button"
       onClick={onClick}
-      className="h-7 flex items-center gap-2 px-2 rounded-md text-[12px] font-medium cursor-pointer transition-colors"
+      className="pressable h-7 flex items-center gap-2 px-2.5 rounded-lg text-[12px] font-medium cursor-pointer hover:bg-[var(--hover)]"
       style={{
-        background: active ? "var(--surface-elevated)" : "transparent",
+        background: active ? "var(--pressed)" : "transparent",
         color: active ? "var(--text-primary)" : "var(--text-muted)",
+        boxShadow: active ? "inset 0 0 0 1px var(--line)" : "none",
       }}
     >
       {icon}

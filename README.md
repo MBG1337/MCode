@@ -4,7 +4,7 @@
   <p><strong>A fast, lightweight Windows code editor built in Rust for web developers.</strong></p>
 
   <p>
-    <a href="https://github.com/MBG1337/MCode/releases/tag/Release">
+    <a href="https://github.com/MBG1337/MCode/releases/latest">
       <img src="https://img.shields.io/github/v/release/MBG1337/MCode?label=Windows%20Release&color=0277eb&style=flat-square" alt="Windows Release" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-041634?style=flat-square" alt="Platform Windows" />
@@ -13,9 +13,11 @@
   </p>
 
   <p>
-    <a href="https://github.com/MBG1337/MCode/releases/tag/Release">Download for Windows (.exe / .msi)</a>
+    <a href="https://github.com/MBG1337/MCode/releases/latest">Download for Windows (.exe / .msi)</a>
     &nbsp;·&nbsp;
     <a href="#features">Features</a>
+    &nbsp;·&nbsp;
+    <a href="CHANGELOG.md">Changelog</a>
     &nbsp;·&nbsp;
     <a href="#build-from-source">Build from Source</a>
   </p>
@@ -42,10 +44,10 @@ It is made for web developers who want an editor, terminal, Git, and live websit
 
 ## Download
 
-Download the latest Windows installer from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/tag/Release)**:
+Download the latest Windows installer from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/latest)**:
 
-- **`MCode_0.1.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
-- **`MCode_0.1.0_x64_en-US.msi`** — Windows MSI installer
+- **`MCode_0.3.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
+- **`MCode_0.3.0_x64_en-US.msi`** — Windows MSI installer
 
 **Needs:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2.
 

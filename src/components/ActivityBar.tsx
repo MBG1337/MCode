@@ -9,7 +9,8 @@ import {
   Sparkle,
   TerminalWindow,
 } from "@phosphor-icons/react";
-import { useIdeStore } from "../store/useIdeStore";
+import { spring } from "../lib/motion";
+import { isHtmlPreviewFile, useIdeStore } from "../store/useIdeStore";
 
 export type LeftSidebarTab = "explorer" | "search" | "git" | "extensions";
 
@@ -20,6 +21,13 @@ export function ActivityBar() {
   const previewOpen = useIdeStore(
     (s) => s.previewTabOpen && s.activeCenterTarget === "special:preview"
   );
+  const previewTabOpen = useIdeStore((s) => s.previewTabOpen);
+  const detectedPreviewUrl = useIdeStore((s) => s.detectedPreviewUrl);
+  const activeCenterTarget = useIdeStore((s) => s.activeCenterTarget);
+  const showPreviewBtn =
+    previewTabOpen ||
+    Boolean(detectedPreviewUrl) ||
+    isHtmlPreviewFile(activeCenterTarget);
   const bottomOpen = useIdeStore((s) => s.bottomOpen);
   const changedCount = useIdeStore((s) => s.gitOverview.changedFiles.length);
   const installedExtCount = useIdeStore((s) => s.installedExtensions.length);
@@ -34,13 +42,10 @@ export function ActivityBar() {
   return (
     <nav
       aria-label="Activity Bar"
-      className="w-12 shrink-0 h-full border-r flex flex-col items-center justify-between py-2"
-      style={{
-        background: "var(--surface-shell)",
-        borderColor: "var(--glass-border)",
-      }}
+      className="w-[52px] shrink-0 h-full mcode-region-recessed border-r flex flex-col items-center justify-between py-2.5"
+      style={{ borderColor: "var(--line)" }}
     >
-      <div className="flex flex-col items-center gap-1 w-full">
+      <div className="flex flex-col items-center gap-0.5 w-full px-2">
         <RailBtn
           active={leftBarOpen && leftBarTab === "explorer"}
           onClick={() => selectLeftTab("explorer")}
@@ -79,13 +84,15 @@ export function ActivityBar() {
           <Palette size={18} weight={leftBarOpen && leftBarTab === "extensions" ? "duotone" : "regular"} />
         </RailBtn>
 
-        <RailBtn
-          active={previewOpen}
-          onClick={openPreviewInCenter}
-          title="App Preview"
-        >
-          <Globe size={18} weight={previewOpen ? "duotone" : "regular"} />
-        </RailBtn>
+        {showPreviewBtn && (
+          <RailBtn
+            active={previewOpen}
+            onClick={openPreviewInCenter}
+            title="App Preview"
+          >
+            <Globe size={18} weight={previewOpen ? "duotone" : "regular"} />
+          </RailBtn>
+        )}
 
         <RailBtn
           active={bottomOpen}
@@ -106,7 +113,8 @@ export function ActivityBar() {
         </RailBtn>
       </div>
 
-      <div className="flex flex-col items-center gap-1 w-full">
+      <div className="flex flex-col items-center gap-0.5 w-full px-2">
+        <div className="h-px w-6 mb-1" style={{ background: "var(--line)" }} />
         <RailBtn
           active={false}
           onClick={() => setAppearanceOpen(true)}
@@ -139,37 +147,40 @@ function RailBtn({
   return (
     <motion.button
       type="button"
-      whileHover={{ scale: 1.06 }}
       whileTap={{ scale: 0.92 }}
       onClick={onClick}
       title={title}
-      className="relative w-full h-10 flex items-center justify-center transition-colors cursor-pointer hover:bg-white/4"
+      aria-label={title}
+      className="pressable relative w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer hover:bg-[var(--hover)]"
       style={{
-        color: active ? "var(--text-primary)" : "var(--text-muted)",
+        color: active ? "var(--accent)" : "var(--text-muted)",
       }}
     >
       {active && (
         <motion.span
           layoutId={railId ? `indicator-${railId}` : undefined}
-          transition={{ type: "spring", stiffness: 520, damping: 36 }}
-          className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r"
-          style={{ background: "var(--accent)" }}
+          transition={spring.snappy}
+          className="absolute inset-0 rounded-[10px]"
+          style={{
+            background: "var(--accent-soft)",
+            boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)",
+          }}
         />
       )}
-      {children}
+      <span className="relative z-10 flex items-center justify-center">{children}</span>
       {dotColor && (
         <span
-          className="absolute top-2 right-3 w-1.5 h-1.5 rounded-full"
-          style={{ background: dotColor }}
+          className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full"
+          style={{ background: dotColor, boxShadow: "0 0 0 2px var(--region-recessed)" }}
         />
       )}
       {badge !== undefined && (
         <span
-          className="absolute bottom-1 right-2 px-1 rounded text-[10px] leading-4 mono-font tabular-nums"
+          className="absolute -bottom-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] leading-[15px] text-center mono-font tabular-nums"
           style={{
             background: "var(--surface-elevated)",
-            border: "1px solid var(--glass-border)",
-            color: "var(--text-primary)",
+            boxShadow: "inset 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.3)",
+            color: "var(--text-secondary)",
           }}
         >
           {badge}

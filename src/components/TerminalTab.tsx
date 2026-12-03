@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { AlertTriangle, Wand2, X } from "lucide-react";
 import { buildTerminalErrorPrompt } from "../lib/aiContext";
 import { useAiStore } from "../store/useAiStore";
+import { useIdeStore } from "../store/useIdeStore";
 import {
   isTauriRuntime,
   listenPtyError,
@@ -81,6 +82,20 @@ export function TerminalTab({
       unlistenOut = await listenPtyOutput(({ id, data }) => {
         if (id === ptyIdRef.current) {
           term.write(data);
+          // Detect localhost / 127.0.0.1 / 0.0.0.0 dev server URLs to surface Preview automatically
+          const clean = data.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
+          const match = clean.match(
+            /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})(?:\/[^\s"'<>)\]]*)?/i
+          );
+          if (match) {
+            const normalized = match[0]
+              .replace("://0.0.0.0:", "://localhost:")
+              .replace("://[::1]:", "://localhost:");
+            const cur = useIdeStore.getState().detectedPreviewUrl;
+            if (cur !== normalized) {
+              useIdeStore.getState().setDetectedPreviewUrl(normalized);
+            }
+          }
         }
       });
 
@@ -160,7 +175,7 @@ export function TerminalTab({
           className="absolute bottom-2 right-3 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-[12px] max-w-md"
           style={{
             background: "var(--surface-card)",
-            borderColor: "var(--glass-border)",
+            borderColor: "var(--line)",
           }}
         >
           <AlertTriangle
@@ -195,7 +210,7 @@ export function TerminalTab({
           <button
             type="button"
             onClick={() => setTerminalError(null)}
-            className="p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+            className="p-0.5 rounded hover:bg-[var(--hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
             title="Dismiss"
           >

@@ -1,7 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { Columns2, FileCode2, GitCompare, Globe, Save, X } from "lucide-react";
-import { useIdeStore } from "../store/useIdeStore";
+import { spring } from "../lib/motion";
+import { is3dModelFile, isHtmlPreviewFile, useIdeStore } from "../store/useIdeStore";
 import { CodeMirrorWorkbenchEditor } from "./CodeMirrorWorkbenchEditor";
 import { WelcomeScreen } from "./WelcomeScreen";
 
@@ -10,6 +11,9 @@ const DiffPane = lazy(() =>
 );
 const PreviewPane = lazy(() =>
   import("./PreviewPane").then((m) => ({ default: m.PreviewPane }))
+);
+const GlbViewerPane = lazy(() =>
+  import("./GlbViewerPane").then((m) => ({ default: m.GlbViewerPane }))
 );
 
 export type SpecialCenterTab = "diff" | "preview";
@@ -30,6 +34,7 @@ export function CenterWorkbench() {
   const diffTabOpen = useIdeStore((s) => s.diffTabOpen);
   const previewTabOpen = useIdeStore((s) => s.previewTabOpen);
   const splitPreview = useIdeStore((s) => s.splitPreview);
+  const detectedPreviewUrl = useIdeStore((s) => s.detectedPreviewUrl);
   const isLightTheme = useIdeStore((s) => s.appearance.isLightTheme);
   const ecoMode = useIdeStore((s) => s.ecoMode);
   const pluginRegistry = useIdeStore((s) => s.pluginRegistry);
@@ -56,6 +61,11 @@ export function CenterWorkbench() {
   const activeFile = tabs.find((t) => t.path === activeTarget) ?? null;
   const isDiffActive = activeTarget === "special:diff";
   const isPreviewActive = activeTarget === "special:preview";
+  const showPreviewControl =
+    splitPreview ||
+    previewTabOpen ||
+    Boolean(detectedPreviewUrl) ||
+    isHtmlPreviewFile(activeFile?.name);
 
   const isDirty = activeFile?.isDirty ?? false;
   const relBreadcrumb = activeFile
@@ -64,6 +74,52 @@ export function CenterWorkbench() {
         .replace(/^[\\/]+/, "")
         .split(/[\\/]/)
     : [];
+
+  type CenterTab = {
+    key: string;
+    label: string;
+    icon: ReactNode;
+    active: boolean;
+    dirty?: boolean;
+    onSelect: () => void;
+    onClose: () => void;
+  };
+
+  const centerTabs: CenterTab[] = [
+    ...tabs.map((tab) => ({
+      key: tab.path,
+      label: tab.name,
+      icon: <FileCode2 className="w-3.5 h-3.5" strokeWidth={1.6} />,
+      active: activeTarget === tab.path,
+      dirty: tab.isDirty,
+      onSelect: () => onSelectTarget(tab.path),
+      onClose: () => onCloseFileTab(tab.path),
+    })),
+    ...(diffTabOpen
+      ? [
+          {
+            key: "special:diff",
+            label: selectedCommit ? `Commit ${selectedCommit.hash.slice(0, 7)}` : "Git Diff",
+            icon: <GitCompare className="w-3.5 h-3.5" strokeWidth={1.6} />,
+            active: isDiffActive,
+            onSelect: () => onSelectTarget("special:diff"),
+            onClose: () => onCloseSpecialTab("diff"),
+          },
+        ]
+      : []),
+    ...(previewTabOpen
+      ? [
+          {
+            key: "special:preview",
+            label: "Preview",
+            icon: <Globe className="w-3.5 h-3.5" strokeWidth={1.6} />,
+            active: isPreviewActive,
+            onSelect: () => onSelectTarget("special:preview"),
+            onClose: () => onCloseSpecialTab("preview"),
+          },
+        ]
+      : []),
+  ];
 
   return (
     <main
@@ -76,159 +132,110 @@ export function CenterWorkbench() {
         }
       }}
     >
-      {/* Editor Tab Bar (h-9 = 36px) */}
+      {/* Editor tab bar */}
       <div
-        className="h-9 border-b flex items-center justify-between shrink-0"
+        className="h-10 border-b flex items-center justify-between gap-2 shrink-0 px-1.5"
         style={{
-          background: "var(--surface-sidebar)",
-          borderColor: "var(--glass-border)",
+          background: "var(--surface-base)",
+          borderColor: "var(--line)",
         }}
       >
-        <div className="flex items-center h-full overflow-x-auto min-w-0">
-          {tabs.map((tab) => {
-            const active = activeTarget === tab.path;
-            return (
-              <div
-                key={tab.path}
-                onClick={() => onSelectTarget(tab.path)}
-                className="group h-full flex items-center gap-2 px-3 border-r text-[13px] cursor-pointer shrink-0 relative transition-colors"
-                style={{
-                  borderColor: "var(--glass-border)",
-                  background: active ? "var(--surface-base)" : "transparent",
-                  color: active ? "var(--text-primary)" : "var(--text-muted)",
-                }}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="active-editor-tab-indicator"
-                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute top-0 left-0 right-0 h-0.5"
-                    style={{ background: "var(--accent)" }}
-                  />
-                )}
-                <FileCode2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                <span className="truncate max-w-40">{tab.name}</span>
-                {tab.isDirty && (
+        <div
+          role="tablist"
+          aria-label="Open editors"
+          className="flex items-center h-full min-w-0 gap-0.5 overflow-x-auto py-1.5"
+          style={{ scrollbarWidth: "none" }}
+        >
+          {centerTabs.map((tab) => (
+            <div
+              key={tab.key}
+              role="tab"
+              aria-selected={tab.active}
+              onClick={tab.onSelect}
+              className="group relative h-7 flex items-center gap-2 pl-2.5 pr-1.5 rounded-lg text-[12.5px] cursor-pointer shrink-0 hover:bg-[var(--hover)]"
+              style={{ color: tab.active ? "var(--text-primary)" : "var(--text-muted)" }}
+            >
+              {tab.active && (
+                <motion.span
+                  layoutId="center-active-tab"
+                  transition={spring.snappy}
+                  className="absolute inset-0 rounded-lg"
+                  style={{
+                    background: "color-mix(in srgb, var(--surface-elevated) 68%, transparent)",
+                    boxShadow: "inset 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,0.18)",
+                  }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2 min-w-0">
+                <span style={{ color: tab.active ? "var(--accent)" : "var(--text-muted)" }}>
+                  {tab.icon}
+                </span>
+                <span className="truncate max-w-44">{tab.label}</span>
+                {tab.dirty && (
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ background: "var(--accent)" }}
                   />
                 )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseFileTab(tab.path);
-                  }}
-                  className="opacity-60 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 transition-opacity cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-                </button>
-              </div>
-            );
-          })}
-
-          {diffTabOpen && (
-            <div
-              onClick={() => onSelectTarget("special:diff")}
-              className="group h-full flex items-center gap-2 px-3 border-r text-[13px] cursor-pointer shrink-0 relative transition-colors"
-              style={{
-                borderColor: "var(--glass-border)",
-                background: isDiffActive ? "var(--surface-base)" : "transparent",
-                color: isDiffActive ? "var(--text-primary)" : "var(--text-muted)",
-              }}
-            >
-              {isDiffActive && (
-                <span
-                  className="absolute top-0 left-0 right-0 h-0.5"
-                  style={{ background: "var(--accent)" }}
-                />
-              )}
-              <GitCompare className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>
-                {selectedCommit ? `Commit ${selectedCommit.hash.slice(0, 7)}` : "Git Diff"}
               </span>
               <button
                 type="button"
+                aria-label={`Close ${tab.label}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onCloseSpecialTab("diff");
+                  tab.onClose();
                 }}
-                className="opacity-60 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 transition-opacity cursor-pointer"
+                className={[
+                  "relative z-10 w-5 h-5 rounded-md flex items-center justify-center hover:bg-[var(--pressed)] cursor-pointer transition-opacity",
+                  tab.active ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover:opacity-70 hover:!opacity-100",
+                ].join(" ")}
+                style={{ color: "var(--text-muted)" }}
               >
-                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <X className="w-3.5 h-3.5" strokeWidth={1.6} />
               </button>
             </div>
-          )}
-
-          {previewTabOpen && (
-            <div
-              onClick={() => onSelectTarget("special:preview")}
-              className="group h-full flex items-center gap-2 px-3 border-r text-[13px] cursor-pointer shrink-0 relative transition-colors"
-              style={{
-                borderColor: "var(--glass-border)",
-                background: isPreviewActive ? "var(--surface-base)" : "transparent",
-                color: isPreviewActive ? "var(--text-primary)" : "var(--text-muted)",
-              }}
-            >
-              {isPreviewActive && (
-                <span
-                  className="absolute top-0 left-0 right-0 h-0.5"
-                  style={{ background: "var(--accent)" }}
-                />
-              )}
-              <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>Preview</span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseSpecialTab("preview");
-                }}
-                className="opacity-60 group-hover:opacity-100 p-0.5 rounded hover:bg-white/10 transition-opacity cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </button>
-            </div>
-          )}
+          ))}
         </div>
 
-        <div className="flex items-center gap-1 px-2 shrink-0">
+        <div className="flex items-center gap-1 pr-1 shrink-0">
           {activeFile && (
             <button
               type="button"
               onClick={() => void onSaveFile(activeFile.path)}
               disabled={!isDirty}
-              className="h-7 flex items-center gap-1 px-2 rounded-md text-[12px] hover:bg-white/6 disabled:opacity-35 transition-colors cursor-pointer"
+              className="pressable h-7 flex items-center gap-1.5 px-2.5 rounded-lg text-[11.5px] hover:bg-[var(--hover)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
               style={{ color: isDirty ? "var(--text-primary)" : "var(--text-muted)" }}
             >
-              <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <Save className="w-3.5 h-3.5" strokeWidth={1.6} />
               <span>{isDirty ? "Save" : "Saved"}</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleSplitPreview}
-            title="Split preview right"
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
-            style={{ color: splitPreview ? "var(--accent)" : "var(--text-muted)" }}
-          >
-            <Columns2 className="w-4 h-4" strokeWidth={1.5} />
-          </button>
+          {showPreviewControl && (
+            <button
+              type="button"
+              onClick={onToggleSplitPreview}
+              title="Split preview right"
+              aria-label="Toggle split preview"
+              className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+              style={{ color: splitPreview ? "var(--accent)" : "var(--text-muted)" }}
+            >
+              <Columns2 className="w-4 h-4" strokeWidth={1.6} />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* File Path Breadcrumb (h-6 = 24px) */}
+      {/* File path breadcrumb */}
       {activeFile && (
         <div
-          className="h-6 px-3 border-b flex items-center gap-2 text-[12px] shrink-0 overflow-x-auto"
-          style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+          className="h-7 px-3.5 border-b flex items-center gap-1.5 text-[11.5px] shrink-0 overflow-x-auto"
+          style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
         >
-          <span>{projectName}</span>
+          <span className="shrink-0">{projectName}</span>
           {relBreadcrumb.map((seg, i) => (
-            <span key={`${seg}-${i}`} className="flex items-center gap-2">
-              <span>/</span>
+            <span key={`${seg}-${i}`} className="flex items-center gap-1.5 shrink-0">
+              <span style={{ color: "var(--text-muted)", opacity: 0.55 }}>/</span>
               <span
                 style={{
                   color:
@@ -244,19 +251,25 @@ export function CenterWorkbench() {
         </div>
       )}
 
-      {/* Center Content */}
+      {/* Center content */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div className="flex-1 min-w-0 h-full overflow-hidden">
           {activeFile ? (
-            <CodeMirrorWorkbenchEditor
-              filePath={activeFile.path}
-              fileName={activeFile.name}
-              isLightTheme={isLightTheme}
-              ecoMode={ecoMode}
-              activeVsCodeTheme={activeVsCodeTheme}
-              snippets={pluginRegistry.snippets}
-              languageByExt={pluginRegistry.languageByExt}
-            />
+            is3dModelFile(activeFile.name) ? (
+              <Suspense fallback={<CenterPanelFallback />}>
+                <GlbViewerPane filePath={activeFile.path} fileName={activeFile.name} />
+              </Suspense>
+            ) : (
+              <CodeMirrorWorkbenchEditor
+                filePath={activeFile.path}
+                fileName={activeFile.name}
+                isLightTheme={isLightTheme}
+                ecoMode={ecoMode}
+                activeVsCodeTheme={activeVsCodeTheme}
+                snippets={pluginRegistry.snippets}
+                languageByExt={pluginRegistry.languageByExt}
+              />
+            )
           ) : isDiffActive ? (
             <Suspense fallback={<CenterPanelFallback />}>
               <DiffPane
@@ -279,7 +292,7 @@ export function CenterWorkbench() {
         {splitPreview && !isPreviewActive && (
           <div
             className="w-[46%] min-w-72 border-l h-full overflow-hidden"
-            style={{ borderColor: "var(--glass-border)" }}
+            style={{ borderColor: "var(--line)" }}
           >
             <Suspense fallback={<CenterPanelFallback />}>
               <PreviewPane />

@@ -5,6 +5,7 @@ import { CenterWorkbench } from "./components/CenterWorkbench";
 import { LeftExplorerBar } from "./components/LeftExplorerBar";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
+import { spring, toastVariants } from "./lib/motion";
 import { useAiStore } from "./store/useAiStore";
 import { useIdeStore } from "./store/useIdeStore";
 import {
@@ -67,8 +68,17 @@ export function App() {
 
   const leftBarOpen = useIdeStore((s) => s.leftBarOpen);
   const leftBarTab = useIdeStore((s) => s.leftBarTab);
+  const leftBarWidth = useIdeStore((s) => s.leftBarWidth);
   const rightAiOpen = useIdeStore((s) => s.rightAiOpen);
+  const rightAiWidth = useIdeStore((s) => s.rightAiWidth);
   const bottomOpen = useIdeStore((s) => s.bottomOpen);
+  const drawerHeight = useIdeStore((s) => s.drawerHeight);
+
+  // While a divider is being dragged the panel width must follow the cursor
+  // exactly; springs would introduce lag and break direct manipulation.
+  const [resizingPanel, setResizingPanel] = useState<"left" | "right" | "bottom" | null>(null);
+  const panelTransition = (panel: "left" | "right" | "bottom") =>
+    resizingPanel === panel ? { duration: 0 } : panel === "bottom" ? spring.sheet : spring.smooth;
   const appearanceOpen = useIdeStore((s) => s.appearanceOpen);
   const paletteOpen = useIdeStore((s) => s.paletteOpen);
   const setupOpen = useIdeStore((s) => s.setupOpen);
@@ -122,15 +132,21 @@ export function App() {
       void useIdeStore.getState().loadGithubProfile();
     }, 450);
 
+    let tabSyncTimer: number | undefined;
     let fsDebounceTimer: number | undefined;
     void listenFsChanged(() => {
       if (!useIdeStore.getState().activeProjectId) return;
+      if (tabSyncTimer !== undefined) window.clearTimeout(tabSyncTimer);
+      tabSyncTimer = window.setTimeout(() => {
+        void useIdeStore.getState().syncOpenTabsFromDisk(true);
+      }, 50);
       if (fsDebounceTimer !== undefined) window.clearTimeout(fsDebounceTimer);
       fsDebounceTimer = window.setTimeout(() => {
         void useIdeStore.getState().refreshWorkspace();
-      }, 600);
+      }, 550);
     }).then((fn) => {
       unlistenFs = () => {
+        if (tabSyncTimer !== undefined) window.clearTimeout(tabSyncTimer);
         if (fsDebounceTimer !== undefined) window.clearTimeout(fsDebounceTimer);
         fn();
       };
@@ -288,12 +304,31 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const store = useIdeStore.getState();
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+      if (((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") || e.key === "F1") {
         e.preventDefault();
         store.setPaletteOpen(true, ">");
-      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "p" || e.key.toLowerCase() === "k")) {
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
         e.preventDefault();
         store.setPaletteOpen(!store.paletteOpen, "");
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        store.setPaletteOpen(true, ":");
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        store.setPaletteOpen(true, "@");
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        store.toggleWordWrap();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        store.setBottomOpen(true);
+        store.setBottomTab("eslint");
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        store.selectLeftTab("explorer");
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        store.selectLeftTab("git");
       } else if (e.key === "F5") {
         e.preventDefault();
         store.runDetectedTask();
@@ -340,7 +375,7 @@ export function App() {
     .join(" ");
 
   return (
-    <MotionConfig reducedMotion={ecoMode ? "always" : "user"}>
+    <MotionConfig reducedMotion={ecoMode || animationLevel === "off" ? "always" : "user"}>
       <div
         className={shellClass}
         style={{
@@ -365,16 +400,17 @@ export function App() {
               {leftBarOpen && (
                 <motion.div
                   key="left-explorer"
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -12 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="flex h-full shrink-0"
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: leftBarWidth + 1, opacity: 1 }}
+                  exit={{ width: 0, opacity: 0 }}
+                  transition={panelTransition("left")}
+                  className="flex h-full shrink-0 overflow-hidden"
                 >
                   <LeftExplorerBar />
                   <div
                     onMouseDown={(e) => {
                       e.preventDefault();
+                      setResizingPanel("left");
                       const startX = e.clientX;
                       const startW = useIdeStore.getState().leftBarWidth;
                       const onMove = (ev: globalThis.MouseEvent) => {
@@ -383,21 +419,21 @@ export function App() {
                           .setLeftBarWidth(Math.max(190, Math.min(440, startW + (ev.clientX - startX))));
                       };
                       const onUp = () => {
+                        setResizingPanel(null);
                         window.removeEventListener("mousemove", onMove);
                         window.removeEventListener("mouseup", onUp);
                       };
                       window.addEventListener("mousemove", onMove);
                       window.addEventListener("mouseup", onUp);
                     }}
-                    className="w-1 cursor-col-resize border-l hover:bg-[var(--accent)]/50 transition-colors"
-                    style={{ borderColor: "var(--glass-border)" }}
+                    className="mcode-divider-v"
                   />
                 </motion.div>
               )}
             </AnimatePresence>
 
             <div className="flex-1 min-w-0 flex flex-col">
-              <div className="flex-1 min-h-0 flex">
+              <div className="flex-1 min-h-0 flex mcode-region overflow-hidden">
                 <CenterWorkbench />
               </div>
 
@@ -405,15 +441,16 @@ export function App() {
                 {bottomOpen && (
                   <motion.div
                     key="bottom-drawer"
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 12 }}
-                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                    className="flex flex-col shrink-0"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: drawerHeight + 1, opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={panelTransition("bottom")}
+                    className="flex flex-col shrink-0 mcode-region-recessed overflow-hidden"
                   >
                     <div
                       onMouseDown={(e) => {
                         e.preventDefault();
+                        setResizingPanel("bottom");
                         const startY = e.clientY;
                         const startH = useIdeStore.getState().drawerHeight;
                         const onMove = (ev: globalThis.MouseEvent) => {
@@ -422,14 +459,14 @@ export function App() {
                             .setDrawerHeight(Math.max(120, Math.min(480, startH + (startY - ev.clientY))));
                         };
                         const onUp = () => {
+                          setResizingPanel(null);
                           window.removeEventListener("mousemove", onMove);
                           window.removeEventListener("mouseup", onUp);
                         };
                         window.addEventListener("mousemove", onMove);
                         window.addEventListener("mouseup", onUp);
                       }}
-                      className="h-1 cursor-row-resize border-t hover:bg-[var(--accent)]/50 transition-colors"
-                      style={{ borderColor: "var(--glass-border)" }}
+                      className="mcode-divider-h"
                     />
                     <Suspense fallback={null}>
                       <BottomDrawer />
@@ -443,15 +480,16 @@ export function App() {
               {rightAiOpen && (
                 <motion.div
                   key="right-ai"
-                  initial={{ opacity: 0, x: 12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 12 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="flex h-full shrink-0"
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: rightAiWidth + 1, opacity: 1 }}
+                  exit={{ width: 0, opacity: 0 }}
+                  transition={panelTransition("right")}
+                  className="flex h-full shrink-0 overflow-hidden"
                 >
                   <div
                     onMouseDown={(e) => {
                       e.preventDefault();
+                      setResizingPanel("right");
                       const startX = e.clientX;
                       const startW = useIdeStore.getState().rightAiWidth;
                       const onMove = (ev: globalThis.MouseEvent) => {
@@ -460,14 +498,14 @@ export function App() {
                           .setRightAiWidth(Math.max(280, Math.min(640, startW + (startX - ev.clientX))));
                       };
                       const onUp = () => {
+                        setResizingPanel(null);
                         window.removeEventListener("mousemove", onMove);
                         window.removeEventListener("mouseup", onUp);
                       };
                       window.addEventListener("mousemove", onMove);
                       window.addEventListener("mouseup", onUp);
                     }}
-                    className="w-1 cursor-col-resize border-l hover:bg-[var(--accent)]/50 transition-colors"
-                    style={{ borderColor: "var(--glass-border)" }}
+                    className="mcode-divider-v"
                   />
                   <Suspense fallback={null}>
                     <RightAiPanel />
@@ -505,41 +543,54 @@ export function App() {
           )}
         </AnimatePresence>
 
-        {toasts.length > 0 && (
-          <div className="fixed bottom-9 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none">
-            {toasts.map((toast) => (
-              <div
-                key={toast.id}
-                className="pointer-events-auto t3-surface px-3.5 py-2.5 rounded-xl border shadow-lg flex items-start justify-between gap-2"
-                style={{
-                  borderColor:
-                    toast.kind === "warning"
-                      ? "rgba(229, 149, 75, 0.4)"
-                      : toast.kind === "success"
-                      ? "rgba(76, 195, 138, 0.35)"
-                      : "var(--glass-border)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="text-[12px] font-medium" style={{ color: "var(--text-primary)" }}>
-                    {toast.title}
-                  </div>
-                  <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                    {toast.message}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => dismissToast(toast.id)}
-                  className="text-[11px] px-1 hover:text-[var(--text-primary)] cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
+        <div className="fixed bottom-9 right-4 z-50 flex flex-col gap-2 w-[320px] max-w-[calc(100vw-2rem)] pointer-events-none">
+          <AnimatePresence initial={false}>
+            {toasts.map((toast) => {
+              const tone =
+                toast.kind === "warning"
+                  ? { line: "var(--sem-warning)", border: "rgba(229, 149, 75, 0.34)" }
+                  : toast.kind === "success"
+                  ? { line: "var(--sem-positive)", border: "rgba(76, 195, 138, 0.3)" }
+                  : { line: "var(--accent)", border: "var(--line-strong)" };
+              return (
+                <motion.div
+                  key={toast.id}
+                  layout
+                  variants={toastVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  role="status"
+                  className="pointer-events-auto relative overflow-hidden rounded-xl border bg-[var(--surface-card)] backdrop-blur-xl flex items-start justify-between gap-3 pl-4 pr-2.5 py-2.5 select-text"
+                  style={{ borderColor: tone.border, boxShadow: "var(--shadow-float)" }}
                 >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+                  <span
+                    aria-hidden
+                    className="absolute left-0 top-0 bottom-0 w-[2px]"
+                    style={{ background: tone.line }}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-medium leading-5" style={{ color: "var(--text-primary)" }}>
+                      {toast.title}
+                    </div>
+                    <div className="text-[11px] leading-4 truncate" style={{ color: "var(--text-muted)" }}>
+                      {toast.message}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dismissToast(toast.id)}
+                    aria-label="Dismiss notification"
+                    className="pressable shrink-0 w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span className="text-[13px] leading-none">×</span>
+                  </button>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+        </div>
       </div>
     </MotionConfig>
   );

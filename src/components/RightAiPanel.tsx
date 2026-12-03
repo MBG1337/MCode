@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Archive, CaretDown, ClockCounterClockwise, Plus, PushPin, Sparkle } from "@phosphor-icons/react";
+import { Archive, ClockCounterClockwise, Plus, PushPin, SlidersHorizontal } from "@phosphor-icons/react";
+import { spring } from "../lib/motion";
 import { useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
 import { AgentChatPane } from "./AgentChatPane";
@@ -9,9 +10,14 @@ export function RightAiPanel() {
   const width = useIdeStore((s) => s.rightAiWidth);
   const activeProjectId = useIdeStore((s) => s.activeProjectId);
   const branch = useIdeStore((s) => s.gitOverview.branch);
+  const setAppearanceOpen = useIdeStore((s) => s.setAppearanceOpen);
 
   const threads = useAiStore((s) => s.threads);
   const activeThreadId = useAiStore((s) => s.activeThreadId);
+  const authMode = useAiStore((s) => s.authMode);
+  const selectedAgent = useAiStore((s) => s.selectedAgent);
+  const agentStatuses = useAiStore((s) => s.agentStatuses);
+  const provider = useAiStore((s) => s.provider);
   const selectThread = useAiStore((s) => s.selectThread);
   const newThread = useAiStore((s) => s.newThread);
   const togglePinThread = useAiStore((s) => s.togglePinThread);
@@ -22,63 +28,78 @@ export function RightAiPanel() {
   const activeThread =
     threads.find((t) => t.id === activeThreadId) ?? threads[0];
 
+  const headerBrand =
+    authMode === "agent"
+      ? agentStatuses.find((a) => a.id === selectedAgent)?.label ?? "Assistant"
+      : provider;
+
   const sortedThreads = [...threads].sort(
     (a, b) => Number(!!b.pinned) - Number(!!a.pinned)
   );
 
   return (
     <aside
-      style={{
-        width,
-        background: "var(--surface-sidebar)",
-        borderColor: "var(--glass-border)",
-      }}
-      className="shrink-0 h-full border-l flex flex-col overflow-hidden"
+      style={{ width }}
+      className="shrink-0 h-full mcode-region-sidebar flex flex-col overflow-hidden"
     >
-      {/* Header (h-9 = 36px) */}
-      <div
-        className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0"
-        style={{ borderColor: "var(--glass-border)" }}
-      >
-        <button
-          type="button"
-          onClick={() => setHistoryOpen((v) => !v)}
-          className="flex items-center gap-2 min-w-0 text-[13px] font-medium hover:text-white transition-colors cursor-pointer"
-          title="Switch thread"
-        >
-          <Sparkle size={15} weight="duotone" className="shrink-0" style={{ color: "var(--accent)" }} />
-          <span className="truncate">{activeThread?.title ?? "AI Thread"}</span>
-          <CaretDown size={13} weight="bold" className="shrink-0" style={{ color: "var(--text-muted)" }} />
-        </button>
-
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="h-11 px-3 border-b flex items-center justify-between gap-2 shrink-0" style={{ borderColor: "var(--line)" }}>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[12.5px] font-semibold shrink-0" style={{ color: "var(--text-primary)" }}>
+            {headerBrand}
+          </span>
+          <span className="text-[11px] shrink-0" style={{ color: "var(--text-muted)", opacity: 0.6 }}>/</span>
           <button
             type="button"
             onClick={() => setHistoryOpen((v) => !v)}
-            title="Thread history"
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
-            style={{ color: historyOpen ? "var(--text-primary)" : "var(--text-muted)" }}
+            className="text-[12px] truncate hover:text-[var(--text-primary)] cursor-pointer text-left min-w-0"
+            style={{ color: "var(--text-muted)" }}
+            title="Switch thread"
           >
-            <ClockCounterClockwise size={15} weight="regular" />
+            {activeThread?.title ?? "New thread"}
           </button>
+          <motion.button
+            type="button"
+            onClick={() => setHistoryOpen((v) => !v)}
+            title="Thread history"
+            whileTap={{ scale: 0.92 }}
+            transition={spring.snappy}
+            className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer shrink-0"
+            style={{ color: historyOpen ? "var(--accent)" : "var(--text-muted)" }}
+          >
+            <ClockCounterClockwise size={14} weight="regular" />
+          </motion.button>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
           {activeThread && (
             <button
               type="button"
               onClick={() => togglePinThread(activeThread.id)}
               title={activeThread.pinned ? "Unpin thread" : "Pin thread"}
-              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
+              className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
               style={{ color: activeThread.pinned ? "var(--accent)" : "var(--text-muted)" }}
             >
-              <PushPin size={15} weight={activeThread.pinned ? "duotone" : "regular"} />
+              <PushPin size={14} weight={activeThread.pinned ? "duotone" : "regular"} />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setAppearanceOpen(true)}
+            title="AI & Editor Settings"
+            className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <SlidersHorizontal size={14} weight="regular" />
+          </button>
           <motion.button
             type="button"
-            whileTap={{ scale: 0.92 }}
+            whileTap={{ scale: 0.9 }}
+            transition={spring.snappy}
             onClick={() => newThread(activeProjectId, branch)}
             title="New thread"
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
-            style={{ color: "var(--text-primary)" }}
+            aria-label="New thread"
+            className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer hover:bg-[var(--accent-soft)]"
+            style={{ color: "var(--accent)", background: "var(--accent-soft)" }}
           >
             <Plus size={15} weight="bold" />
           </motion.button>
@@ -91,10 +112,11 @@ export function RightAiPanel() {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
+            transition={spring.smooth}
             className="border-b p-2 max-h-56 overflow-y-auto space-y-1 shrink-0"
             style={{
-              borderColor: "var(--glass-border)",
-              background: "var(--surface-base)",
+              borderColor: "var(--line)",
+              background: "var(--region-recessed)",
             }}
           >
           {sortedThreads.map((t) => {
@@ -106,9 +128,9 @@ export function RightAiPanel() {
                   selectThread(t.id);
                   setHistoryOpen(false);
                 }}
-                className="group h-10 flex items-center justify-between gap-2 px-2 rounded-md text-[13px] cursor-pointer hover:bg-white/5 transition-colors"
+                className="group h-11 flex items-center justify-between gap-2 px-2.5 rounded-lg text-[12.5px] cursor-pointer hover:bg-[var(--hover)]"
                 style={{
-                  background: active ? "var(--surface-elevated)" : "transparent",
+                  background: active ? "var(--pressed)" : "transparent",
                   color: active ? "var(--text-primary)" : "var(--text-secondary)",
                 }}
               >
@@ -125,7 +147,7 @@ export function RightAiPanel() {
                     toggleSettleThread(t.id);
                   }}
                   title={t.settled ? "Restore" : "Archive"}
-                  className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/10 transition-opacity cursor-pointer"
+                  className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-opacity cursor-pointer"
                   style={{ color: "var(--text-muted)" }}
                 >
                   <Archive size={14} weight="regular" />
@@ -137,7 +159,7 @@ export function RightAiPanel() {
         )}
       </AnimatePresence>
 
-      <div className="flex-1 min-h-0 overflow-hidden" style={{ background: "var(--surface-base)" }}>
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <AgentChatPane />
       </div>
     </aside>

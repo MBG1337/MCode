@@ -21,7 +21,6 @@ import {
   LogIn,
   Plus,
   RefreshCw,
-  Settings2,
   Sparkles,
   Square,
   X,
@@ -35,7 +34,7 @@ import {
   pickImageDialog,
   savePastedImage,
 } from "../types/tauri";
-import type { AiChatMessage, AiProviderId, CliAgentId } from "../types/workspace";
+import type { AiChatMessage, CliAgentId } from "../types/workspace";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 const AiMessageBubble = memo(function AiMessageBubble({
@@ -48,10 +47,10 @@ const AiMessageBubble = memo(function AiMessageBubble({
   if (msg.role === "user") {
     return (
       <div
-        className="p-3 rounded-lg border text-[13px] leading-5 select-text whitespace-pre-wrap"
+        className="ml-auto max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-br-md border text-[13px] leading-5 select-text whitespace-pre-wrap"
         style={{
-          background: "var(--surface-card)",
-          borderColor: "var(--glass-border)",
+          background: "var(--accent-soft)",
+          borderColor: "var(--accent-border)",
           color: "var(--text-primary)",
         }}
       >
@@ -65,9 +64,9 @@ const AiMessageBubble = memo(function AiMessageBubble({
     : msg.model ?? "Agent";
 
   return (
-    <div className="space-y-1 select-text">
+    <div className="space-y-1.5 select-text">
       <div
-        className="flex items-center gap-2 text-[12px] tabular-nums"
+        className="flex items-center gap-2 text-[11px] tabular-nums"
         style={{ color: "var(--text-muted)" }}
       >
         <span className="font-medium" style={{ color: "var(--text-secondary)" }}>
@@ -83,10 +82,105 @@ const AiMessageBubble = memo(function AiMessageBubble({
   );
 });
 
+function GlassMenu({
+  value,
+  options,
+  onChange,
+  title,
+  mono = false,
+  maxWidth = "max-w-36",
+}: {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  title: string;
+  mono?: boolean;
+  maxWidth?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const activeLabel = options.find((o) => o.value === value)?.label ?? value;
+
+  return (
+    <div ref={rootRef} className="relative min-w-0">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title={title}
+        className={`h-6 px-2 rounded-lg flex items-center gap-1 text-[11px] hover:bg-[var(--hover)] transition-colors cursor-pointer ${
+          mono ? "mono-font" : "font-medium"
+        }`}
+        style={{ color: open ? "var(--text-primary)" : "var(--text-secondary)" }}
+      >
+        <span className={`truncate ${maxWidth}`}>{activeLabel}</span>
+        <ChevronDown className="w-3 h-3 shrink-0" strokeWidth={1.5} style={{ color: "var(--text-muted)" }} />
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: 6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute left-0 bottom-8 min-w-44 max-h-56 overflow-y-auto mcode-glass-palette p-1 z-50"
+          >
+            {options.map((opt) => {
+              const selected = opt.value === value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`w-full h-7 px-2.5 rounded-lg flex items-center justify-between gap-2 text-[11px] text-left cursor-pointer transition-colors hover:bg-[var(--hover)] ${
+                    mono ? "mono-font" : ""
+                  }`}
+                  style={{
+                    background: selected ? "var(--accent-soft)" : "transparent",
+                    color: selected ? "#7db9ff" : "var(--text-primary)",
+                  }}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {selected && <Check className="w-3 h-3 shrink-0" strokeWidth={2} />}
+                </button>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function AgentChatPane() {
   const authMode = useAiStore((s) => s.authMode);
   const selectedAgent = useAiStore((s) => s.selectedAgent);
+  const agyModel = useAiStore((s) => s.agyModel);
+  const agyModels = useAiStore((s) => s.agyModels);
   const agentStatuses = useAiStore((s) => s.agentStatuses);
+  const sessionUsage = useAiStore((s) => s.sessionUsage);
   const installingAgentId = useAiStore((s) => s.installingAgentId);
   const installStatusText = useAiStore((s) => s.installStatusText);
   const signingInAgentId = useAiStore((s) => s.signingInAgentId);
@@ -96,7 +190,6 @@ export function AgentChatPane() {
   const modelId = useAiStore((s) => s.modelId);
   const fetchedModels = useAiStore((s) => s.fetchedModels);
   const modelsLoading = useAiStore((s) => s.modelsLoading);
-  const modelsError = useAiStore((s) => s.modelsError);
   const ollamaModels = useAiStore((s) => s.ollamaModels);
   const customModels = useAiStore((s) => s.customSettings.customModels);
   const keyConfigured = useAiStore((s) => s.keyConfigured);
@@ -110,11 +203,11 @@ export function AgentChatPane() {
 
   const setAuthMode = useAiStore((s) => s.setAuthMode);
   const setSelectedAgent = useAiStore((s) => s.setSelectedAgent);
+  const setAgyModel = useAiStore((s) => s.setAgyModel);
   const refreshAgentStatuses = useAiStore((s) => s.refreshAgentStatuses);
   const signInAgent = useAiStore((s) => s.signInAgent);
   const installAgent = useAiStore((s) => s.installAgent);
   const submitAgentGoogleKey = useAiStore((s) => s.submitAgentGoogleKey);
-  const cancelAgentWait = useAiStore((s) => s.cancelAgentWait);
 
   const [googleKeyInput, setGoogleKeyInput] = useState("");
   const [changesOpen, setChangesOpen] = useState(false);
@@ -142,9 +235,7 @@ export function AgentChatPane() {
   const indexedFiles = useIdeStore((s) => s.indexedFiles);
   const openDiffInCenter = useIdeStore((s) => s.openDiffInCenter);
 
-  const setProvider = useAiStore((s) => s.setProvider);
   const setModelId = useAiStore((s) => s.setModelId);
-  const fetchProviderModels = useAiStore((s) => s.fetchProviderModels);
   const setComposerDraft = useAiStore((s) => s.setComposerDraft);
   const toggleWorkspaceContext = useAiStore((s) => s.toggleWorkspaceContext);
   const sendMessage = useAiStore((s) => s.sendMessage);
@@ -264,188 +355,6 @@ export function AgentChatPane() {
 
   return (
     <div className="h-full flex flex-col min-w-0">
-      {/* Compact Agent / Model Switcher Bar */}
-      <div
-        className="px-3 py-1.5 border-b flex items-center justify-between gap-2 shrink-0"
-        style={{ borderColor: "var(--glass-border)", background: "var(--surface-sidebar)" }}
-      >
-        {authMode === "agent" ? (
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="relative flex items-center">
-              <select
-                value={selectedAgent}
-                onChange={(e) => setSelectedAgent(e.target.value as CliAgentId)}
-                className="appearance-none h-6 pl-2 pr-5 rounded text-[11px] font-medium border outline-none cursor-pointer"
-                style={{
-                  borderColor: "var(--glass-border)",
-                  background: "var(--surface-base)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {agentStatuses.map((a) => (
-                  <option key={a.id} value={a.id} style={{ background: "#0d1017", color: "#f1f5f9" }}>
-                    {a.label} {a.signedIn ? "· Ready" : a.installed ? "· Sign in" : "· Not installed"}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="w-3 h-3 pointer-events-none absolute right-1"
-                strokeWidth={1.5}
-                style={{ color: "var(--text-muted)" }}
-              />
-            </div>
-
-            {currentAgentInfo && !currentAgentInfo.installed ? (
-              installingAgentId === currentAgentInfo.id ? (
-                <button
-                  type="button"
-                  onClick={cancelAgentWait}
-                  title="Waiting for installation… Click to cancel"
-                  className="h-6 px-2 rounded text-[11px] border flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
-                >
-                  <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
-                  <span>Installing…</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => installAgent(currentAgentInfo.id)}
-                  title={currentAgentInfo.installCmd}
-                  className="h-6 px-2 rounded text-[11px] border flex items-center gap-1 hover:bg-white/6 cursor-pointer whitespace-nowrap"
-                  style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
-                >
-                  <Download className="w-3 h-3" strokeWidth={1.5} />
-                  <span>{currentAgentInfo.id === "agy" ? "Download" : "Install"}</span>
-                </button>
-              )
-            ) : currentAgentInfo && !currentAgentInfo.signedIn ? (
-              <button
-                type="button"
-                onClick={() => signInAgent(currentAgentInfo.id)}
-                title={`Sign in to ${currentAgentInfo.label}`}
-                className="h-6 px-2 rounded text-[11px] border flex items-center gap-1 hover:bg-white/6 cursor-pointer whitespace-nowrap"
-                style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
-              >
-                {signingInAgentId === currentAgentInfo.id ? (
-                  <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
-                ) : (
-                  <LogIn className="w-3 h-3" strokeWidth={1.5} />
-                )}
-                <span>Sign in</span>
-              </button>
-            ) : currentAgentInfo ? (
-              <span
-                className="h-6 px-1.5 rounded text-[10px] flex items-center gap-1 whitespace-nowrap"
-                style={{ color: "var(--sem-positive)" }}
-              >
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--sem-positive)" }} />
-                <span>Ready</span>
-              </span>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={() => void refreshAgentStatuses()}
-              title="Re-check signed-in agents"
-              className="w-6 h-6 rounded flex items-center justify-center hover:bg-white/6 cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="relative flex items-center">
-              <select
-                value={provider}
-                onChange={(e) => setProvider(e.target.value as AiProviderId)}
-                className="appearance-none h-6 pl-2 pr-5 rounded text-[11px] font-medium border outline-none cursor-pointer"
-                style={{
-                  borderColor: "var(--glass-border)",
-                  background: "var(--surface-base)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {AI_PROVIDERS.map((p) => (
-                  <option key={p.id} value={p.id} style={{ background: "#0d1017", color: "#f1f5f9" }}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="w-3 h-3 pointer-events-none absolute right-1"
-                strokeWidth={1.5}
-                style={{ color: "var(--text-muted)" }}
-              />
-            </div>
-
-            <div className="relative flex items-center min-w-0">
-              <select
-                value={modelId}
-                onChange={(e) => setModelId(e.target.value)}
-                className="appearance-none h-6 pl-2 pr-5 rounded text-[11px] mono-font border outline-none cursor-pointer max-w-36 truncate"
-                style={{
-                  borderColor: "var(--glass-border)",
-                  background: "var(--surface-base)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {modelsForProvider.length === 0 ? (
-                  <option value={modelId || ""}>
-                    {modelsLoading ? "Fetching…" : "Configure"}
-                  </option>
-                ) : (
-                  modelsForProvider.map((m) => (
-                    <option key={m} value={m} style={{ background: "#0d1017", color: "#f1f5f9" }}>
-                      {m}
-                    </option>
-                  ))
-                )}
-              </select>
-              <ChevronDown
-                className="w-3 h-3 pointer-events-none absolute right-1"
-                strokeWidth={1.5}
-                style={{ color: "var(--text-muted)" }}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void fetchProviderModels(provider)}
-              disabled={modelsLoading}
-              title={modelsError ? `Model fetch error: ${modelsError}` : "Refresh models"}
-              className="w-6 h-6 rounded flex items-center justify-center hover:bg-white/6 cursor-pointer disabled:opacity-45"
-              style={{ color: modelsError ? "var(--sem-warning)" : "var(--text-muted)" }}
-            >
-              <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
-            </button>
-          </div>
-        )}
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setAuthMode(authMode === "agent" ? "api" : "agent")}
-            title={authMode === "agent" ? "Switch to API / Ollama" : "Switch to Signed-in Agents"}
-            className="h-6 px-1.5 rounded border text-[10px] hover:bg-white/6 cursor-pointer"
-            style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
-          >
-            {authMode === "agent" ? "Agents" : "API"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAppearanceOpen(true)}
-            title="Settings"
-            className="w-6 h-6 rounded flex items-center justify-center hover:bg-white/6 cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <Settings2 className="w-3 h-3" strokeWidth={1.5} />
-          </button>
-        </div>
-      </div>
-
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
         {!activeThread || activeThread.messages.length === 0 ? (
@@ -494,7 +403,7 @@ export function AgentChatPane() {
                 </div>
 
                 {/* Step 1: Download / Install */}
-                <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: "var(--glass-border)" }}>
+                <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: "var(--line)" }}>
                   <div className="flex items-center justify-between gap-2">
                     <span style={{ color: "var(--text-secondary)" }}>
                       1. {currentAgentInfo.id === "agy" ? "Install Antigravity" : `Install ${currentAgentInfo.label}`}
@@ -518,11 +427,11 @@ export function AgentChatPane() {
                       <button
                         type="button"
                         onClick={() => installAgent(currentAgentInfo.id)}
-                        className="h-7 px-3 rounded-md text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
-                        style={{ background: "var(--accent)", color: "#090b10" }}
+                        className="h-7 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                        style={{ background: "var(--accent)", color: "#ffffff" }}
                       >
-                        <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        <span>{currentAgentInfo.id === "agy" ? "Install Antigravity" : "Install"}</span>
+                        <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                        <span>Install CLI</span>
                       </button>
                     )}
                   </div>
@@ -533,9 +442,8 @@ export function AgentChatPane() {
                   )}
                 </div>
 
-                {/* Step 2: Sign in with Google & Paste Code (for Antigravity / Gemini) or CLI login */}
-                <div className="space-y-2 pt-1 border-t" style={{ borderColor: "var(--glass-border)" }}>
-                  <div className="flex items-center justify-between gap-2">
+                <div className="space-y-2 pt-2 border-t" style={{ borderColor: "var(--line)" }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span style={{ color: "var(--text-secondary)" }}>
                       2. {currentAgentInfo.id === "agy"
                         ? "Sign in with Google & paste auth code"
@@ -546,8 +454,8 @@ export function AgentChatPane() {
                     <button
                       type="button"
                       onClick={() => signInAgent(currentAgentInfo.id)}
-                      className="h-6 px-2.5 rounded text-[11px] border flex items-center gap-1 hover:bg-white/6 cursor-pointer"
-                      style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
+                      className="h-7 px-3 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--hover)] cursor-pointer"
+                      style={{ borderColor: "var(--accent-border)", color: "#7db9ff" }}
                     >
                       {signingInAgentId === currentAgentInfo.id ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -575,7 +483,7 @@ export function AgentChatPane() {
                       <div
                         className="flex-1 h-7 flex items-center gap-1.5 px-2 rounded border"
                         style={{
-                          borderColor: "var(--glass-border)",
+                          borderColor: "var(--line)",
                           background: "var(--surface-base)",
                         }}
                       >
@@ -617,37 +525,39 @@ export function AgentChatPane() {
               <button
                 type="button"
                 onClick={() => setAppearanceOpen(true)}
-                className="w-full t3-card p-3 text-left text-[12px] cursor-pointer hover:bg-white/5"
+                className="w-full t3-card p-3 text-left text-[12px] cursor-pointer hover:bg-[var(--hover)]"
                 style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
               >
                 Add your {providerMeta.label} API key in Settings to start chatting
               </button>
             )}
 
-            <div className="space-y-2">
+            <div className="divide-y rounded-lg border overflow-hidden" style={{ borderColor: "var(--line)" }}>
               {[
-                "Walk me through this project",
-                "Check for errors",
-                "Review recent changes",
+                "Explain current file",
+                "Check workspace errors",
+                "Review git diff",
               ].map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => void sendMessage(prompt, activeProjectId, branch)}
-                  className="w-full t3-card h-9 px-3 text-left text-[13px] hover:bg-white/5 cursor-pointer flex items-center"
-                  style={{ color: "var(--text-secondary)" }}
+                  className="w-full h-8 px-3 text-left text-[12px] hover:bg-[var(--hover)] cursor-pointer flex items-center justify-between transition-colors"
+                  style={{ color: "var(--text-secondary)", borderColor: "var(--line)" }}
                 >
-                  {prompt}
+                  <span>{prompt}</span>
+                  <span className="mono-font text-[10px]" style={{ color: "var(--text-muted)" }}>
+                    ↵
+                  </span>
                 </button>
               ))}
             </div>
 
-            {/* Antigravity History Sync */}
-            <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--glass-border)" }}>
+            <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--line)" }}>
               <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
                 <span className="flex items-center gap-1.5 font-medium">
                   <Clock className="w-3 h-3" />
-                  <span>Antigravity History ({agyHistory.length})</span>
+                  <span>Agent History ({agyHistory.length})</span>
                 </span>
                 <button
                   type="button"
@@ -666,7 +576,7 @@ export function AgentChatPane() {
                       key={conv.id}
                       type="button"
                       onClick={() => void loadAgyConversation(conv)}
-                      className="w-full t3-card h-8 px-2.5 flex items-center justify-between gap-2 text-left text-[12px] hover:bg-white/5 cursor-pointer"
+                      className="w-full t3-card h-8 px-2.5 flex items-center justify-between gap-2 text-left text-[12px] hover:bg-[var(--hover)] cursor-pointer"
                     >
                       <span className="truncate" style={{ color: "var(--text-secondary)" }}>
                         {conv.title}
@@ -695,12 +605,11 @@ export function AgentChatPane() {
         )}
       </div>
 
-      {/* Antigravity-style Files Changed / Inline Diff Accept-Reject Bar */}
       {(pendingAiMerge || changedFiles.length > 0) && (
         <div
           className="mx-3 mb-2 rounded-lg border overflow-hidden shrink-0"
           style={{
-            borderColor: pendingAiMerge ? "var(--accent-border)" : "var(--glass-border)",
+            borderColor: pendingAiMerge ? "var(--accent-border)" : "var(--line)",
             background: "var(--surface-base)",
           }}
         >
@@ -729,8 +638,8 @@ export function AgentChatPane() {
                 <button
                   type="button"
                   onClick={openDiffInCenter}
-                  className="h-5 px-2 rounded flex items-center gap-1 text-[11px] border hover:bg-white/8 cursor-pointer"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+                  className="h-5 px-2 rounded flex items-center gap-1 text-[11px] border hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
                   title="Review all changed files in diff viewer"
                 >
                   <Eye className="w-3 h-3" />
@@ -768,7 +677,7 @@ export function AgentChatPane() {
                       updateDraft(pendingAiMerge.filePath, pendingAiMerge.original);
                       setPendingAiMerge(null);
                     }}
-                    className="h-5 px-2 rounded flex items-center gap-1 text-[11px] border hover:bg-white/8 cursor-pointer"
+                    className="h-5 px-2 rounded flex items-center gap-1 text-[11px] border hover:bg-[var(--hover)] cursor-pointer"
                     style={{
                       borderColor: "rgba(229, 72, 77, 0.35)",
                       color: "var(--sem-negative)",
@@ -785,7 +694,7 @@ export function AgentChatPane() {
           {changesOpen && changedFiles.length > 0 && (
             <div
               className="border-t max-h-28 overflow-y-auto divide-y"
-              style={{ borderColor: "var(--glass-border)" }}
+              style={{ borderColor: "var(--line)" }}
             >
               {changedFiles.slice(0, 12).map((cf) => {
                 const fullPath =
@@ -797,8 +706,8 @@ export function AgentChatPane() {
                     key={cf.path}
                     type="button"
                     onClick={() => void openFile(fullPath)}
-                    className="w-full h-7 px-2.5 flex items-center justify-between gap-2 text-[11px] hover:bg-white/5 cursor-pointer text-left"
-                    style={{ borderColor: "var(--glass-border)" }}
+                    className="w-full h-7 px-2.5 flex items-center justify-between gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
+                    style={{ borderColor: "var(--line)" }}
                   >
                     <span className="truncate mono-font" style={{ color: "var(--text-secondary)" }}>
                       {cf.path}
@@ -825,7 +734,7 @@ export function AgentChatPane() {
       )}
 
       {/* Bottom Composer */}
-      <div className="p-3 border-t shrink-0 relative" style={{ borderColor: "var(--glass-border)" }}>
+      <div className="px-3 pb-3 pt-1 shrink-0 relative">
         {/* @ Mentions Popup */}
         <AnimatePresence>
           {mentionQuery !== null && mentionResults.length > 0 && (
@@ -834,7 +743,7 @@ export function AgentChatPane() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 6 }}
               className="absolute left-3 right-3 bottom-full mb-1.5 rounded-lg border p-1 shadow-2xl z-30 max-h-44 overflow-y-auto"
-              style={{ background: "var(--surface-card)", borderColor: "var(--glass-border)" }}
+              style={{ background: "var(--surface-card)", borderColor: "var(--line)" }}
             >
               <div className="px-2 py-1 text-[10px] font-medium" style={{ color: "var(--text-muted)" }}>
                 Mention file
@@ -849,7 +758,7 @@ export function AgentChatPane() {
                     );
                     inputRef.current?.focus();
                   }}
-                  className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-white/8 cursor-pointer text-left"
+                  className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
                   style={{ color: "var(--text-primary)" }}
                 >
                   <AtSign className="w-3 h-3 shrink-0" style={{ color: "var(--accent)" }} />
@@ -868,7 +777,7 @@ export function AgentChatPane() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 6 }}
               className="absolute left-3 right-3 bottom-full mb-1.5 rounded-lg border p-1 shadow-2xl z-30 max-h-52 overflow-y-auto"
-              style={{ background: "var(--surface-card)", borderColor: "var(--glass-border)" }}
+              style={{ background: "var(--surface-card)", borderColor: "var(--line)" }}
             >
               <div className="px-2 py-1 flex items-center justify-between text-[10px] font-medium" style={{ color: "var(--text-muted)" }}>
                 <span>Skills ({skillResults.length})</span>
@@ -889,7 +798,7 @@ export function AgentChatPane() {
                     setComposerDraft(`/${sk.name} `);
                     inputRef.current?.focus();
                   }}
-                  className="w-full px-2 py-1.5 rounded flex items-start gap-2 text-left hover:bg-white/8 cursor-pointer"
+                  className="w-full px-2 py-1.5 rounded flex items-start gap-2 text-left hover:bg-[var(--hover)] cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3 mt-0.5 shrink-0" style={{ color: "var(--accent)" }} />
                   <div className="min-w-0">
@@ -909,10 +818,10 @@ export function AgentChatPane() {
         </AnimatePresence>
 
         <div
-          className="rounded-lg border relative"
+          className="composer-shell rounded-2xl border relative"
           style={{
             background: "var(--surface-card)",
-            borderColor: "var(--glass-border)",
+            borderColor: "var(--line)",
           }}
         >
           {/* Attachment Chips */}
@@ -923,7 +832,7 @@ export function AgentChatPane() {
                   key={att.id}
                   className="inline-flex items-center gap-1 px-2 h-6 rounded-md border text-[11px]"
                   style={{
-                    borderColor: "var(--glass-border)",
+                    borderColor: "var(--line)",
                     background: "var(--surface-base)",
                     color: "var(--text-secondary)",
                   }}
@@ -1031,8 +940,8 @@ export function AgentChatPane() {
             rows={3}
             placeholder={
               authMode === "agent"
-                ? `Ask anything, @ to mention, / for skills`
-                : `Ask ${providerMeta.label} (${modelId || "select model"})`
+                ? `Message ${currentAgentInfo?.label ?? "agent"} (@ files, / skills)`
+                : `Message ${providerMeta.label} (${modelId || "select model"})`
             }
             className="w-full px-3 pt-3 pb-1 bg-transparent outline-none resize-none text-[13px] leading-5 select-text"
             style={{ color: "var(--text-primary)" }}
@@ -1044,8 +953,8 @@ export function AgentChatPane() {
                 type="button"
                 onClick={() => setPlusMenuOpen((v) => !v)}
                 title="Attach image, folder, file, link, or install skill"
-                className="w-6 h-6 rounded-md border flex items-center justify-center hover:bg-white/8 cursor-pointer shrink-0"
-                style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                className="w-6 h-6 rounded-md border flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer shrink-0"
+                style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -1057,7 +966,7 @@ export function AgentChatPane() {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 6 }}
                     className="absolute left-0 bottom-8 w-48 rounded-lg border p-1 shadow-2xl z-40"
-                    style={{ background: "var(--surface-card)", borderColor: "var(--glass-border)" }}
+                    style={{ background: "var(--surface-card)", borderColor: "var(--line)" }}
                   >
                     <button
                       type="button"
@@ -1067,7 +976,7 @@ export function AgentChatPane() {
                           if (p) addAttachment("image", p.split(/[\\/]/).pop() ?? "image", p);
                         });
                       }}
-                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-white/8 cursor-pointer text-left"
+                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
                     >
                       <ImageIcon className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
                       <span>Upload Image…</span>
@@ -1080,7 +989,7 @@ export function AgentChatPane() {
                           if (p) addAttachment("folder", p.split(/[\\/]/).pop() ?? "folder", p);
                         });
                       }}
-                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-white/8 cursor-pointer text-left"
+                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
                     >
                       <FolderPlus className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
                       <span>Attach Folder…</span>
@@ -1093,7 +1002,7 @@ export function AgentChatPane() {
                           if (p) addAttachment("file", p.split(/[\\/]/).pop() ?? "file", p);
                         });
                       }}
-                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-white/8 cursor-pointer text-left"
+                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
                     >
                       <FileText className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
                       <span>Attach File…</span>
@@ -1104,16 +1013,16 @@ export function AgentChatPane() {
                         setPlusMenuOpen(false);
                         setLinkInputOpen(true);
                       }}
-                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-white/8 cursor-pointer text-left"
+                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
                     >
                       <Link2 className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
                       <span>Add Link…</span>
                     </button>
-                    <div className="my-1 border-t" style={{ borderColor: "var(--glass-border)" }} />
+                    <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
                     <button
                       type="button"
                       onClick={() => void handleInstallSkill()}
-                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-white/8 cursor-pointer text-left"
+                      className="w-full h-7 px-2 rounded flex items-center gap-2 text-[11px] hover:bg-[var(--hover)] cursor-pointer text-left"
                     >
                       <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--sem-positive)" }} />
                       <span>Install Skill…</span>
@@ -1129,7 +1038,7 @@ export function AgentChatPane() {
                   inputRef.current?.focus();
                 }}
                 title="Mention file (@)"
-                className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-white/8 cursor-pointer shrink-0"
+                className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer shrink-0"
                 style={{ color: "var(--text-muted)" }}
               >
                 <AtSign className="w-3.5 h-3.5" />
@@ -1142,62 +1051,118 @@ export function AgentChatPane() {
                   inputRef.current?.focus();
                 }}
                 title="Use or install skill (/)"
-                className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-white/8 cursor-pointer shrink-0"
+                className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer shrink-0 mono-font text-[12px]"
                 style={{ color: "var(--text-muted)" }}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                /
               </button>
+
+              {authMode === "agent" ? (
+                <div className="flex items-center gap-0.5 min-w-0">
+                  <GlassMenu
+                    value={selectedAgent}
+                    onChange={(v) => setSelectedAgent(v as CliAgentId)}
+                    title="Switch CLI Agent"
+                    maxWidth="max-w-28"
+                    options={(agentStatuses.some((a) => a.installed)
+                      ? agentStatuses.filter((a) => a.installed || a.id === selectedAgent)
+                      : agentStatuses
+                    ).map((a) => ({ value: a.id, label: a.label }))}
+                  />
+
+                  {selectedAgent === "agy" && (
+                    <GlassMenu
+                      value={agyModel}
+                      onChange={setAgyModel}
+                      title="Select Antigravity model"
+                      mono
+                      maxWidth="max-w-36"
+                      options={agyModels.map((m) => ({ value: m, label: m }))}
+                    />
+                  )}
+                </div>
+              ) : (
+                <GlassMenu
+                  value={modelId}
+                  onChange={setModelId}
+                  title="Switch API Model"
+                  mono
+                  maxWidth="max-w-36"
+                  options={
+                    modelsForProvider.length === 0
+                      ? [{ value: modelId || "", label: modelsLoading ? "Fetching…" : providerMeta.label }]
+                      : modelsForProvider.map((m) => ({ value: m, label: m }))
+                  }
+                />
+              )}
 
               {authMode === "api" && (
                 <button
                   type="button"
                   onClick={toggleWorkspaceContext}
                   title="Include open workspace files and mentioned files in AI prompts"
-                  className="h-6 px-2 rounded-md border flex items-center gap-1.5 text-[11px] cursor-pointer shrink-0 transition-colors"
+                  className="h-6 px-1.5 rounded flex items-center gap-1 text-[11px] cursor-pointer shrink-0 transition-colors"
                   style={{
-                    borderColor: workspaceContextEnabled ? "var(--accent-border)" : "var(--glass-border)",
-                    background: workspaceContextEnabled ? "var(--accent-soft)" : "transparent",
                     color: workspaceContextEnabled ? "var(--accent)" : "var(--text-muted)",
                   }}
                 >
                   <FolderCode className="w-3 h-3" strokeWidth={1.5} />
-                  <span>{workspaceContextEnabled ? "Workspace" : "No context"}</span>
                 </button>
               )}
-              <span className="text-[11px] mono-font truncate pl-1" style={{ color: "var(--text-muted)" }}>
-                {isStreaming ? "Writing…" : "Enter to send"}
-              </span>
             </div>
 
-            {isStreaming ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {sessionUsage.requests > 0 && (
+                <span
+                  className="text-[10px] mono-font px-1.5"
+                  style={{ color: "var(--text-muted)" }}
+                  title={`Session usage: ${sessionUsage.requests} requests · ~${sessionUsage.inputTokensEst} in / ~${sessionUsage.outputTokensEst} out tokens`}
+                >
+                  {sessionUsage.requests}r · ~
+                  {sessionUsage.inputTokensEst + sessionUsage.outputTokensEst >= 1000
+                    ? `${((sessionUsage.inputTokensEst + sessionUsage.outputTokensEst) / 1000).toFixed(1)}k`
+                    : sessionUsage.inputTokensEst + sessionUsage.outputTokensEst}
+                </span>
+              )}
               <button
                 type="button"
-                onClick={() => void stopStreaming()}
-                className="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[12px] font-medium shrink-0 cursor-pointer"
-                style={{
-                  background: "var(--sem-negative)",
-                  color: "#ffffff",
-                }}
-                title="Stop generation"
+                onClick={() => setAuthMode(authMode === "agent" ? "api" : "agent")}
+                title={authMode === "agent" ? "Switch to API / Ollama" : "Switch to Signed-in Agents"}
+                className="h-6 px-1.5 rounded text-[11px] hover:bg-[var(--hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
               >
-                <Square className="w-3 h-3" strokeWidth={1.5} />
-                <span>Stop</span>
+                {authMode === "agent" ? "Agents" : "API"}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={submit}
-                disabled={!composerDraft.trim() && attachments.length === 0}
-                className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-opacity cursor-pointer disabled:opacity-35"
-                style={{
-                  background: "var(--text-primary)",
-                  color: "var(--surface-base)",
-                }}
-                title="Send"
-              >
-                <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
-              </button>
-            )}
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={() => void stopStreaming()}
+                  className="pressable w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{
+                    background: "var(--sem-negative)",
+                    color: "#ffffff",
+                  }}
+                  title="Stop generation"
+                >
+                  <Square className="w-3 h-3" strokeWidth={1.5} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={submit}
+                  disabled={!composerDraft.trim() && attachments.length === 0}
+                  className="pressable w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35"
+                  style={{
+                    background: "var(--accent)",
+                    color: "#ffffff",
+                  }}
+                  title="Send"
+                >
+                  <ArrowUp className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

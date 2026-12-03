@@ -268,6 +268,7 @@ export interface AppearanceConfig {
   windowAnimDuration: number;
   isLightTheme: boolean;
   liquidGlass: boolean;
+  glassBlur?: number;
 }
 
 export type ThreadNotificationMode = "off" | "failures_and_completions" | "all";

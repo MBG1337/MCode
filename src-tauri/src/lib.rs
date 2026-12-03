@@ -8,6 +8,7 @@ use commands::fs_ops::WorkspaceRegistry;
 use commands::lsp::LspManager;
 use commands::preview_proxy::PreviewProxyState;
 use commands::pty::PtyManager;
+use commands::wakatime::WakaTimeHeartbeatState;
 use commands::watcher::FsWatcherState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -22,13 +23,18 @@ pub fn run() {
         .manage(AiState::default())
         .manage(AgentRunnerState::default())
         .manage(PreviewProxyState::default())
+        .manage(WakaTimeHeartbeatState::default())
         .invoke_handler(tauri::generate_handler![
             commands::fs_ops::register_workspace_root,
             commands::fs_ops::list_dir_tree,
             commands::fs_ops::list_dir_children,
             commands::fs_ops::read_text_file,
+            commands::fs_ops::read_binary_file,
             commands::fs_ops::write_text_file,
             commands::fs_ops::create_entry,
+            commands::fs_ops::rename_entry,
+            commands::fs_ops::delete_entry,
+            commands::fs_ops::reveal_in_explorer,
             commands::fs_ops::get_git_overview,
             commands::fs_ops::get_git_diff,
             commands::fs_ops::create_git_worktree,
@@ -80,6 +86,8 @@ pub fn run() {
             commands::agents::open_external_url,
             commands::agents::agy_list_history,
             commands::agents::agy_read_history,
+            commands::agents::agy_list_models,
+            commands::agents::send_windows_notification,
             commands::agents::list_installed_skills,
             commands::agents::install_skill,
             commands::agents::save_pasted_image,
@@ -101,6 +109,10 @@ pub fn run() {
             commands::ai::ai_stream_chat,
             commands::ai::ai_cancel_stream,
             commands::preview_proxy::ensure_preview_proxy,
+            commands::wakatime::wakatime_get_status,
+            commands::wakatime::wakatime_save_key,
+            commands::wakatime::wakatime_remove_key,
+            commands::wakatime::wakatime_send_heartbeat,
         ])
         .setup(|app| {
             if let Some(win) = app.get_webview_window("main") {

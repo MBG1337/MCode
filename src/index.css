@@ -1,29 +1,51 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: Antigravity Obsidian · redesign: restyle */
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
 
+/* ------------------------------------------------------------------ *
+ * MCode design tokens
+ * One continuous surface, hairline structure, glass only for floating
+ * chrome. Appearance presets override the raw palette below at runtime.
+ * ------------------------------------------------------------------ */
 :root {
-  --surface-shell: #09090b;
-  --surface-sidebar: #0c0d10;
-  --surface-base: #101116;
-  --surface-card: #14161c;
-  --surface-elevated: #1b1d25;
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
-  --accent: #38bdf8;
-  --accent-rgb: 56, 189, 248;
-  --accent-soft: rgba(56, 189, 248, 0.12);
-  --accent-border: rgba(56, 189, 248, 0.34);
+  --surface-shell: #06080d;
+  --surface-sidebar: rgba(13, 17, 26, 0.72);
+  --surface-base: #090b10;
+  --surface-card: rgba(16, 20, 29, 0.76);
+  --surface-elevated: rgba(24, 30, 44, 0.88);
+  --text-primary: #eef1f6;
+  --text-secondary: #a6b0c3;
+  --text-muted: #6d778c;
+  --accent: #0277eb;
+  --accent-rgb: 2, 119, 235;
+  --accent-soft: rgba(2, 119, 235, 0.16);
+  --accent-border: rgba(125, 185, 255, 0.34);
   --sem-positive: #4cc38a;
   --sem-negative: #e5484d;
   --sem-warning: #e5954b;
-  --glass-border: rgba(255, 255, 255, 0.11);
-  --radius-panel: 10px;
-  --radius-item: 6px;
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-blur: 18px;
+  --radius-panel: 14px;
+  --radius-item: 10px;
   --ui-font-size: 13px;
   --editor-font-size: 13px;
-  --anim-ms: 120ms;
+  --anim-ms: 140ms;
+
+  /* Derived structure tokens. They follow any palette a preset applies. */
+  --line: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  --line-strong: color-mix(in srgb, var(--text-primary) 15%, transparent);
+  --hover: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --pressed: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --region-sidebar: color-mix(in srgb, var(--surface-base) 90%, var(--surface-shell));
+  --region-recessed: color-mix(in srgb, var(--surface-base) 84%, var(--surface-shell));
+  --region-float: color-mix(in srgb, var(--surface-shell) 86%, transparent);
+  --shine: rgba(255, 255, 255, 0.06);
+  --shadow-float: 0 28px 90px -28px rgba(0, 0, 0, 0.8), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 1px 0 var(--shine);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-1: 110ms;
+  --dur-2: 180ms;
+  --dur-3: 300ms;
 }
 
 html,
@@ -35,15 +57,46 @@ body,
   height: 100%;
   overflow-x: clip;
   overflow-y: hidden;
-  background: var(--surface-base);
+  background: var(--surface-shell);
   color: var(--text-primary);
-  font-family: "Inter", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: var(--ui-font-size);
+  font-family: "Onest", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   line-height: 1.45;
+  letter-spacing: -0.005em;
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   user-select: none;
 }
 
+/* Root stays 16px so rem-based layout metrics do not shrink with the UI font. */
+html {
+  font-size: 16px;
+}
+
+body {
+  font-size: var(--ui-font-size);
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: "Outfit", "Onest", system-ui, sans-serif;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: var(--text-primary);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* Motion is a setting, not a decoration. Respect all three off switches. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -51,17 +104,32 @@ body,
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
+html[data-motion="off"] *,
+html[data-motion="reduced"] * {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ------------------------------------------------------------------ *
+ * Window shell
+ * ------------------------------------------------------------------ */
 .mcode-shell {
   width: 100%;
   height: 100%;
-  background: var(--surface-base);
-  border: 1px solid var(--glass-border);
+  background:
+    radial-gradient(110% 55% at 50% -18%, rgba(var(--accent-rgb), 0.1), transparent 62%),
+    var(--surface-shell);
+  border: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
   transition:
-    transform var(--anim-ms) cubic-bezier(0.22, 1, 0.36, 1),
-    opacity var(--anim-ms) cubic-bezier(0.22, 1, 0.36, 1);
+    transform var(--anim-ms) var(--ease-out),
+    opacity var(--anim-ms) var(--ease-out);
   transform-origin: center bottom;
 }
 
@@ -80,61 +148,195 @@ body,
   transform: scale(1);
 }
 
-/* Scoped Liquid Glass: ONLY static 38px navbar and Ctrl+P palette */
+/* Regions of the one window: no floating cards, no double borders. */
+.mcode-region {
+  position: relative;
+  background: var(--surface-base);
+}
+
+.mcode-region-sidebar {
+  background: var(--region-sidebar);
+}
+
+.mcode-region-recessed {
+  background: var(--region-recessed);
+}
+
+/* Floating glass: only titlebar, menus, palettes, toasts, sheets. */
 .mcode-glass-navbar {
-  height: 38px;
-  background: rgba(15, 18, 25, 0.72);
-  backdrop-filter: blur(16px) saturate(180%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  height: 44px;
+  background: color-mix(in srgb, var(--surface-shell) 74%, transparent);
+  backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--shine);
+}
+
+.mcode-glass-panel {
+  background: var(--region-sidebar);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: inset 0 1px 0 var(--shine);
 }
 
 .mcode-glass-palette {
-  background: rgba(15, 18, 25, 0.84);
-  backdrop-filter: blur(16px) saturate(180%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-panel);
+  background: var(--region-float);
+  backdrop-filter: blur(calc(var(--glass-blur) + 12px)) saturate(185%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 12px)) saturate(185%);
+  border: 1px solid var(--line-strong);
+  border-radius: calc(var(--radius-panel) + 6px);
+  box-shadow: var(--shadow-float), inset 0 1px 0 var(--shine);
 }
 
+/* Resizers read as hairlines until you touch them. */
+.mcode-divider-v {
+  position: relative;
+  z-index: 20;
+  width: 7px;
+  margin: 0 -3px;
+  cursor: col-resize;
+  flex: 0 0 auto;
+  touch-action: none;
+}
+
+.mcode-divider-v::after,
+.mcode-divider-h::after {
+  content: "";
+  position: absolute;
+  background: var(--line);
+  transition: background var(--dur-2) var(--ease-out);
+}
+
+.mcode-divider-v::after {
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+}
+
+.mcode-divider-h {
+  position: relative;
+  z-index: 20;
+  height: 7px;
+  margin: -3px 0;
+  cursor: row-resize;
+  flex: 0 0 auto;
+  touch-action: none;
+}
+
+.mcode-divider-h::after {
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+}
+
+.mcode-divider-v:hover::after,
+.mcode-divider-v:active::after,
+.mcode-divider-h:hover::after,
+.mcode-divider-h:active::after {
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* ------------------------------------------------------------------ *
+ * Surfaces
+ * ------------------------------------------------------------------ */
 .t3-surface {
   background: var(--surface-card);
-  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+  border: 1px solid var(--line);
   border-radius: var(--radius-panel);
+  box-shadow: inset 0 1px 0 var(--shine);
 }
 
 .t3-card {
-  background: var(--surface-card);
-  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--surface-elevated) 46%, transparent);
+  border: 1px solid var(--line);
   border-radius: var(--radius-item);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
   transition:
-    background-color 120ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
 }
 
 .t3-card:hover {
-  border-color: rgba(255, 255, 255, 0.17);
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface-elevated) 62%, transparent);
 }
 
-button:not(:disabled):hover {
-  transition-duration: 90ms;
+/* Composer: one solid object that lifts when it has focus. */
+.composer-shell {
+  box-shadow: inset 0 1px 0 var(--shine);
+  transition:
+    border-color var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
 }
 
+.composer-shell:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line)) !important;
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent),
+    0 8px 24px -16px rgba(0, 0, 0, 0.6);
+}
+
+/* Press feedback belongs on pointer-down, not on release. */
+.pressable {
+  transition:
+    transform var(--dur-1) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out),
+    opacity var(--dur-2) var(--ease-out);
+}
+
+.pressable:active {
+  transform: scale(0.97);
+}
+
+/* ------------------------------------------------------------------ *
+ * Low-end / reduced transparency
+ * ------------------------------------------------------------------ */
+html[data-low-end="true"] .mcode-glass-panel,
 html[data-low-end="true"] .mcode-glass-navbar,
-html[data-low-end="true"] .mcode-glass-palette {
-  background: var(--surface-shell) !important;
-  backdrop-filter: none !important;
-  box-shadow: none !important;
-}
-
+html[data-low-end="true"] .mcode-glass-palette,
 html[data-low-end="true"] .t3-surface,
 html[data-low-end="true"] .t3-card {
+  background: var(--surface-shell) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
   transition: none !important;
 }
 
+html[data-low-end="true"] .mcode-region-sidebar,
+html[data-low-end="true"] .mcode-region-recessed {
+  background: var(--surface-base) !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .mcode-glass-navbar,
+  .mcode-glass-palette,
+  .mcode-glass-panel,
+  .t3-surface {
+    background: var(--surface-shell);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Text utilities
+ * ------------------------------------------------------------------ */
 .mono-font {
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .tabular-nums {
@@ -143,63 +345,41 @@ html[data-low-end="true"] .t3-card {
 
 .keycap {
   font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 16px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--glass-border);
-  background: var(--surface-card);
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-muted);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
+/* ------------------------------------------------------------------ *
+ * Scrollbars
+ * ------------------------------------------------------------------ */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(133, 138, 150, 0.25);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border: 3px solid transparent;
+  background-clip: padding-box;
   border-radius: 999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 166, 0.42);
+  background: color-mix(in srgb, var(--text-primary) 24%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
-.cm-editor {
-  background: transparent !important;
-  font-size: var(--editor-font-size) !important;
-  height: 100% !important;
-  max-height: 100%;
-}
-.cm-scroller {
-  overflow: auto !important;
-}
-.cm-gutters {
-  background: transparent !important;
-  border-right: 1px solid var(--glass-border) !important;
-}
-.cm-activeLine,
-.cm-activeLineGutter {
-  background: rgba(255, 255, 255, 0.04) !important;
-}
-
-.xterm {
-  padding: 8px 12px;
-}
-.xterm-viewport {
-  background: transparent !important;
-}
-
-.cm-editor.cm-focused {
-  outline: none !important;
-}
-
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 1px solid var(--accent-border);
-  outline-offset: 1px;
+::-webkit-scrollbar-corner {
+  background: transparent;
 }

@@ -107,7 +107,7 @@ export async function listenFsChanged(cb: (root: string) => void): Promise<Unlis
 
 export async function setEcoMode(enabled: boolean): Promise<LspStatus> {
   if (!isTauriRuntime()) {
-    return { ecoMode: enabled, activeServers: [], message: enabled ? "Eco Mode" : "Idle" };
+    return { ecoMode: enabled, activeServers: [], message: enabled ? "Power Saving Mode" : "Idle" };
   }
   return invoke<LspStatus>("set_eco_mode", { enabled });
 }
@@ -139,12 +139,29 @@ export async function readTextFile(path: string): Promise<FileContent> {
   return invoke<FileContent>("read_text_file", { path });
 }
 
+export async function readBinaryFile(path: string): Promise<Uint8Array> {
+  const bytes = await invoke<number[]>("read_binary_file", { path });
+  return new Uint8Array(bytes);
+}
+
 export async function writeTextFile(path: string, content: string): Promise<void> {
   return invoke<void>("write_text_file", { path, content });
 }
 
 export async function createFsEntry(path: string, isDir: boolean): Promise<void> {
   return invoke<void>("create_entry", { path, isDir });
+}
+
+export async function renameFsEntry(oldPath: string, newPath: string): Promise<void> {
+  return invoke<void>("rename_entry", { oldPath, newPath });
+}
+
+export async function deleteFsEntry(path: string): Promise<void> {
+  return invoke<void>("delete_entry", { path });
+}
+
+export async function revealInExplorer(path: string): Promise<void> {
+  return invoke<void>("reveal_in_explorer", { path });
 }
 
 export async function getGitOverview(repoPath: string): Promise<GitOverview> {
@@ -345,7 +362,8 @@ export async function agentRunPrompt(
   agentId: string,
   prompt: string,
   workspacePath: string | null,
-  onChunk: (chunk: AiStreamChunk) => void
+  onChunk: (chunk: AiStreamChunk) => void,
+  model?: string
 ): Promise<void> {
   if (!isTauriRuntime()) {
     onChunk({
@@ -363,8 +381,33 @@ export async function agentRunPrompt(
     agentId,
     prompt,
     workspacePath,
+    model: model ?? null,
     onChunk: channel,
   });
+}
+
+export async function sendWindowsNotification(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("send_windows_notification", { title, body }).catch(() => {});
+}
+
+export async function agyListModels(): Promise<string[]> {
+  const fallback = [
+    "default",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.8-pro",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6",
+  ];
+  if (!isTauriRuntime()) return fallback;
+  try {
+    const res = await invoke<string[]>("agy_list_models");
+    if (res.length === 0) return fallback;
+    return res.includes("default") ? res : ["default", ...res];
+  } catch {
+    return fallback;
+  }
 }
 
 export async function agentCancelRun(requestId: string): Promise<void> {
@@ -648,4 +691,34 @@ export async function aiCancelStream(requestId: string): Promise<void> {
 export async function ensurePreviewProxy(targetPort: number): Promise<number | null> {
   if (!isTauriRuntime()) return null;
   return invoke<number>("ensure_preview_proxy", { targetPort });
+}
+
+export interface WakaTimeStatus {
+  configured: boolean;
+  source: string;
+  todayText: string | null;
+}
+
+export async function wakatimeGetStatus(): Promise<WakaTimeStatus> {
+  if (!isTauriRuntime()) return { configured: false, source: "none", todayText: null };
+  return invoke<WakaTimeStatus>("wakatime_get_status");
+}
+
+export async function wakatimeSaveKey(apiKey: string): Promise<WakaTimeStatus> {
+  return invoke<WakaTimeStatus>("wakatime_save_key", { apiKey });
+}
+
+export async function wakatimeRemoveKey(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("wakatime_remove_key");
+}
+
+export async function wakatimeSendHeartbeat(params: {
+  entity: string;
+  project: string;
+  language?: string | null;
+  isWrite: boolean;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("wakatime_send_heartbeat", params);
 }

@@ -21,8 +21,11 @@ import {
   GitFork,
   Plus,
 } from "@phosphor-icons/react";
+import { spring } from "../lib/motion";
 import { useIdeStore } from "../store/useIdeStore";
 import {
+  createFsEntry,
+  deleteFsEntry,
   gitCheckoutBranch,
   gitCommit,
   gitDiscardFile,
@@ -36,6 +39,8 @@ import {
   gitUnstageFile,
   listFileHistory,
   readHistorySnapshot,
+  renameFsEntry,
+  revealInExplorer,
 } from "../types/tauri";
 import type { FileNode, HistorySnapshotMeta } from "../types/workspace";
 
@@ -98,7 +103,6 @@ export function LeftExplorerBar() {
   const extInstallingId = useIdeStore((s) => s.extInstallingId);
   const extError = useIdeStore((s) => s.extError);
 
-  const setLeftBarTab = useIdeStore((s) => s.setLeftBarTab);
   const selectProject = useIdeStore((s) => s.selectProject);
   const openFile = useIdeStore((s) => s.openFile);
   const createFile = useIdeStore((s) => s.createFile);
@@ -115,6 +119,13 @@ export function LeftExplorerBar() {
 
   const [creatingFile, setCreatingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    node: FileNode;
+  } | null>(null);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const [graphExpanded, setGraphExpanded] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [snapshots, setSnapshots] = useState<HistorySnapshotMeta[]>([]);
@@ -184,68 +195,34 @@ export function LeftExplorerBar() {
 
   return (
     <aside
-      style={{
-        width,
-        background: "var(--surface-sidebar)",
-        borderColor: "var(--glass-border)",
-      }}
-      className="shrink-0 h-full border-r flex flex-col overflow-hidden"
+      style={{ width }}
+      className="shrink-0 h-full mcode-region-sidebar flex flex-col overflow-hidden"
     >
-      {/* Header Tabs (h-9 = 36px on 4px grid) */}
       <div
-        className="h-9 px-2 border-b flex items-center justify-between gap-1 shrink-0"
-        style={{ borderColor: "var(--glass-border)" }}
+        className="h-10 pl-3 pr-2 border-b flex items-center justify-between gap-1 shrink-0"
+        style={{ borderColor: "var(--line)" }}
       >
-        <div className="flex items-center gap-0.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setLeftBarTab("explorer")}
-            className="h-7 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-            style={{
-              background: activeTab === "explorer" ? "var(--surface-elevated)" : "transparent",
-              color: activeTab === "explorer" ? "var(--text-primary)" : "var(--text-muted)",
-            }}
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="text-[12px] font-semibold truncate"
+            style={{ color: "var(--text-secondary)" }}
           >
-            Files
-          </button>
-          <button
-            type="button"
-            onClick={() => setLeftBarTab("search")}
-            className="h-7 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-            style={{
-              background: activeTab === "search" ? "var(--surface-elevated)" : "transparent",
-              color: activeTab === "search" ? "var(--text-primary)" : "var(--text-muted)",
-            }}
-          >
-            Search
-          </button>
-          <button
-            type="button"
-            onClick={() => setLeftBarTab("git")}
-            className="h-7 flex items-center gap-1 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer tabular-nums"
-            style={{
-              background: activeTab === "git" ? "var(--surface-elevated)" : "transparent",
-              color: activeTab === "git" ? "var(--text-primary)" : "var(--text-muted)",
-            }}
-          >
-            <span>Git</span>
-            {gitOverview.changedFiles.length > 0 && (
-              <span className="mono-font text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {gitOverview.changedFiles.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setLeftBarTab("extensions")}
-            className="h-7 px-2 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-            style={{
-              background: activeTab === "extensions" ? "var(--surface-elevated)" : "transparent",
-              color: activeTab === "extensions" ? "var(--text-primary)" : "var(--text-muted)",
-            }}
-          >
-            Themes
-          </button>
+            {activeTab === "explorer"
+              ? activeProject?.name ?? "Explorer"
+              : activeTab === "search"
+              ? "Search"
+              : activeTab === "git"
+              ? "Source Control"
+              : "Themes"}
+          </span>
+          {activeTab === "git" && gitOverview.changedFiles.length > 0 && (
+            <span
+              className="mono-font text-[10px] leading-4 px-1.5 rounded-full tabular-nums shrink-0"
+              style={{ background: "var(--hover)", color: "var(--text-muted)" }}
+            >
+              {gitOverview.changedFiles.length}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -254,7 +231,7 @@ export function LeftExplorerBar() {
               type="button"
               onClick={() => setCreatingFile((v) => !v)}
               title="New file"
-              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
+              className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
               <FilePlus size={15} weight="regular" />
@@ -265,7 +242,7 @@ export function LeftExplorerBar() {
               type="button"
               onClick={() => void refreshWorkspace()}
               title="Refresh"
-              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer"
+              className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
               <ArrowsClockwise size={15} weight="regular" />
@@ -277,19 +254,19 @@ export function LeftExplorerBar() {
       {activeTab === "explorer" ? (
         <div className="flex-1 min-h-0 flex flex-col">
           {projects.length > 1 && activeProject && (
-            <div className="p-2 border-b" style={{ borderColor: "var(--glass-border)" }}>
+            <div className="p-2 border-b" style={{ borderColor: "var(--line)" }}>
               <select
                 value={activeProject.id}
                 onChange={(e) => selectProject(e.target.value)}
                 className="w-full h-8 px-2 rounded-md text-[13px] border outline-none cursor-pointer"
                 style={{
-                  borderColor: "var(--glass-border)",
+                  borderColor: "var(--line)",
                   background: "var(--surface-base)",
                   color: "var(--text-primary)",
                 }}
               >
                 {projects.map((p) => (
-                  <option key={p.id} value={p.id} style={{ background: "#0d0f14", color: "#ededed" }}>
+                  <option key={p.id} value={p.id} style={{ background: "var(--surface-elevated)", color: "var(--text-primary)" }}>
                     {p.name}
                   </option>
                 ))}
@@ -309,7 +286,7 @@ export function LeftExplorerBar() {
                 }
               }}
               className="p-2 border-b"
-              style={{ borderColor: "var(--glass-border)" }}
+              style={{ borderColor: "var(--line)" }}
             >
               <input
                 autoFocus
@@ -326,7 +303,13 @@ export function LeftExplorerBar() {
             </form>
           )}
 
-          <div ref={treeContainerRef} className="flex-1 min-h-0 overflow-y-auto p-1">
+          <div
+            ref={treeContainerRef}
+            onClick={() => {
+              if (contextMenu) setContextMenu(null);
+            }}
+            className="flex-1 min-h-0 overflow-y-auto p-1"
+          >
             <div
               style={{
                 height: `${treeVirtualizer.getTotalSize()}px`,
@@ -338,6 +321,54 @@ export function LeftExplorerBar() {
                 const { node, depth } = flatRows[vRow.index];
                 const isOpen = !!expandedDirs[node.path];
                 const isActive = activeFilePath === node.path;
+                const isRenaming = renamingPath === node.path;
+
+                if (isRenaming) {
+                  return (
+                    <form
+                      key={node.path}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const nextName = renameValue.trim();
+                        if (nextName && nextName !== node.name) {
+                          const sep = node.path.includes("\\") ? "\\" : "/";
+                          const parent = node.path.slice(0, Math.max(node.path.lastIndexOf("\\"), node.path.lastIndexOf("/")));
+                          const newPath = `${parent}${sep}${nextName}`;
+                          void renameFsEntry(node.path, newPath).then(() => {
+                            if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                          });
+                        }
+                        setRenamingPath(null);
+                      }}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        height: `${vRow.size}px`,
+                        transform: `translateY(${vRow.start}px)`,
+                        paddingLeft: `${8 + depth * 12}px`,
+                      }}
+                      className="flex items-center pr-2"
+                    >
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onBlur={() => setRenamingPath(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setRenamingPath(null);
+                        }}
+                        className="w-full h-6 px-1.5 rounded text-[12px] border outline-none"
+                        style={{
+                          borderColor: "var(--accent-border)",
+                          background: "var(--surface-base)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </form>
+                  );
+                }
 
                 return (
                   <button
@@ -348,6 +379,10 @@ export function LeftExplorerBar() {
                         ? void toggleTreeDir(node.path)
                         : void openFile(node.path, node.name)
                     }
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY, node });
+                    }}
                     style={{
                       position: "absolute",
                       top: 0,
@@ -356,10 +391,13 @@ export function LeftExplorerBar() {
                       height: `${vRow.size}px`,
                       transform: `translateY(${vRow.start}px)`,
                       paddingLeft: `${8 + depth * 12}px`,
-                      background: isActive ? "var(--surface-elevated)" : "transparent",
+                      background: isActive ? "var(--accent-soft)" : "transparent",
+                      boxShadow: isActive
+                        ? "inset 2px 0 0 var(--accent)"
+                        : "none",
                       color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
                     }}
-                    className="flex items-center gap-2 pr-2 rounded-md text-[13px] text-left hover:bg-white/5 transition-colors cursor-pointer"
+                    className="flex items-center gap-2 pr-2 rounded-lg text-[13px] text-left hover:bg-[var(--hover)] transition-colors cursor-pointer"
                   >
                     <span className="w-4 flex items-center justify-center shrink-0" style={{ color: "var(--text-muted)" }}>
                       {node.isDir ? (
@@ -390,12 +428,124 @@ export function LeftExplorerBar() {
             </div>
           </div>
 
+          {contextMenu && (
+            <div
+              className="fixed inset-0 z-50"
+              onClick={() => setContextMenu(null)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setContextMenu(null);
+              }}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  left: Math.min(contextMenu.x, window.innerWidth - 210),
+                  top: Math.min(contextMenu.y, window.innerHeight - 230),
+                  borderColor: "var(--line)",
+                }}
+                className="fixed w-48 p-1.5 rounded-xl border mcode-glass-popover shadow-2xl text-[12px] space-y-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const baseDir = contextMenu.node.isDir
+                      ? contextMenu.node.path
+                      : contextMenu.node.path.slice(0, Math.max(contextMenu.node.path.lastIndexOf("\\"), contextMenu.node.path.lastIndexOf("/")));
+                    const relPrefix = activeProject?.path
+                      ? baseDir.replace(activeProject.path, "").replace(/^[\\/]+/, "")
+                      : "";
+                    setNewFileName(relPrefix ? `${relPrefix.replace(/\\/g, "/")}/` : "");
+                    setCreatingFile(true);
+                    setContextMenu(null);
+                  }}
+                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  New File…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const baseDir = contextMenu.node.isDir
+                      ? contextMenu.node.path
+                      : contextMenu.node.path.slice(0, Math.max(contextMenu.node.path.lastIndexOf("\\"), contextMenu.node.path.lastIndexOf("/")));
+                    const sep = baseDir.includes("\\") ? "\\" : "/";
+                    const folderName = window.prompt("New folder name:");
+                    if (folderName?.trim()) {
+                      void createFsEntry(`${baseDir}${sep}${folderName.trim()}`, true).then(() => {
+                        if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                      });
+                    }
+                    setContextMenu(null);
+                  }}
+                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  New Folder…
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenamingPath(contextMenu.node.path);
+                    setRenameValue(contextMenu.node.name);
+                    setContextMenu(null);
+                  }}
+                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenu.node;
+                    setContextMenu(null);
+                    if (window.confirm(`Delete "${target.name}"?`)) {
+                      void deleteFsEntry(target.path).then(() => {
+                        if (activeProject?.path) void refreshWorkspace(activeProject.path);
+                      });
+                    }
+                  }}
+                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ color: "#f87171" }}
+                >
+                  Delete
+                </button>
+                <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(contextMenu.node.path);
+                    setContextMenu(null);
+                  }}
+                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Copy Path
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void revealInExplorer(contextMenu.node.path);
+                    setContextMenu(null);
+                  }}
+                  className="w-full h-7 px-2.5 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Reveal in File Explorer
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeEditorPath && (
-            <div className="border-t shrink-0" style={{ borderColor: "var(--glass-border)" }}>
+            <div className="border-t shrink-0" style={{ borderColor: "var(--line)" }}>
               <button
                 type="button"
                 onClick={() => setHistoryOpen((v) => !v)}
-                className="w-full h-8 px-2.5 flex items-center justify-between text-[12px] hover:bg-white/5 cursor-pointer"
+                className="w-full h-8 px-2.5 flex items-center justify-between text-[12px] hover:bg-[var(--hover)] cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
                 <span className="flex items-center gap-1.5">
@@ -428,7 +578,7 @@ export function LeftExplorerBar() {
                             modified: currentText,
                           });
                         }}
-                        className="w-full h-7 px-2 rounded flex items-center justify-between text-[11px] hover:bg-white/6 cursor-pointer tabular-nums"
+                        className="w-full h-7 px-2 rounded flex items-center justify-between text-[11px] hover:bg-[var(--hover)] cursor-pointer tabular-nums"
                         style={{ color: "var(--text-secondary)" }}
                         title="Compare snapshot in editor"
                       >
@@ -457,9 +607,9 @@ export function LeftExplorerBar() {
       ) : activeTab === "git" ? (
         <motion.div
           key="git-tab"
-          initial={{ opacity: 0, y: 4 }}
+          initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.14 }}
+          transition={spring.smooth}
           className="flex-1 overflow-y-auto p-3 space-y-3 text-[12px]"
         >
           {/* Branch Switcher + Create + Worktree */}
@@ -480,7 +630,7 @@ export function LeftExplorerBar() {
                   }}
                   className="h-7 px-1.5 rounded-md border mono-font text-[11px] outline-none cursor-pointer min-w-0 flex-1 truncate"
                   style={{
-                    borderColor: "var(--glass-border)",
+                    borderColor: "var(--line)",
                     background: "var(--surface-base)",
                     color: "var(--text-primary)",
                   }}
@@ -489,7 +639,7 @@ export function LeftExplorerBar() {
                     <option value={gitOverview.branch}>{gitOverview.branch}</option>
                   )}
                   {branches.map((b) => (
-                    <option key={b} value={b} style={{ background: "#0c0d10", color: "#f4f4f5" }}>
+                    <option key={b} value={b} style={{ background: "var(--surface-elevated)", color: "var(--text-primary)" }}>
                       {b}
                     </option>
                   ))}
@@ -505,8 +655,8 @@ export function LeftExplorerBar() {
                   type="button"
                   onClick={() => setNewBranchOpen((v) => !v)}
                   title="New branch"
-                  className="w-7 h-7 rounded-md border flex items-center justify-center hover:bg-white/6 cursor-pointer"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="w-7 h-7 rounded-md border flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                 >
                   <Plus size={13} weight="bold" />
                 </button>
@@ -514,8 +664,8 @@ export function LeftExplorerBar() {
                   type="button"
                   onClick={() => void createWorktree()}
                   title="New Git worktree"
-                  className="w-7 h-7 rounded-md border flex items-center justify-center hover:bg-white/6 cursor-pointer"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="w-7 h-7 rounded-md border flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                 >
                   <GitFork size={13} weight="regular" />
                 </button>
@@ -583,7 +733,7 @@ export function LeftExplorerBar() {
                 placeholder="Commit message (Ctrl+Enter to commit)"
                 className="w-full p-2 rounded-md border text-[12px] outline-none resize-none select-text"
                 style={{
-                  borderColor: "var(--glass-border)",
+                  borderColor: "var(--line)",
                   background: "var(--surface-base)",
                   color: "var(--text-primary)",
                 }}
@@ -615,8 +765,8 @@ export function LeftExplorerBar() {
                     }).then(() => setCommitMsg(""))
                   }
                   title="Stage all, commit, and push"
-                  className="h-7 px-2.5 rounded-md border text-[11px] font-medium flex items-center gap-1 hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+                  className="h-7 px-2.5 rounded-md border text-[11px] font-medium flex items-center gap-1 hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
                 >
                   <GitCommit size={13} weight="regular" />
                   <span>Push</span>
@@ -637,8 +787,8 @@ export function LeftExplorerBar() {
                   type="button"
                   disabled={!!gitBusy}
                   onClick={() => void runGitAction("Pull", () => gitPull(activeProject.path, false))}
-                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                   title="git pull"
                 >
                   <ArrowDown size={12} weight="bold" />
@@ -648,8 +798,8 @@ export function LeftExplorerBar() {
                   type="button"
                   disabled={!!gitBusy}
                   onClick={() => void runGitAction("Push", () => gitPush(activeProject.path, false))}
-                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                   title="git push"
                 >
                   <ArrowUp size={12} weight="bold" />
@@ -659,8 +809,8 @@ export function LeftExplorerBar() {
                   type="button"
                   disabled={!!gitBusy}
                   onClick={() => void runGitAction("Fetch", () => gitFetch(activeProject.path))}
-                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                   title="git fetch --all --prune"
                 >
                   <ArrowsClockwise size={12} weight="bold" />
@@ -670,8 +820,8 @@ export function LeftExplorerBar() {
                   type="button"
                   disabled={!!gitBusy}
                   onClick={() => void runGitAction("Pull --rebase", () => gitPull(activeProject.path, true))}
-                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                   title="git pull --rebase"
                 >
                   <span>Pull Rebase</span>
@@ -680,8 +830,8 @@ export function LeftExplorerBar() {
                   type="button"
                   disabled={!!gitBusy}
                   onClick={() => void runGitAction("Stash", () => gitStash(activeProject.path, false))}
-                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                   title="git stash push -u"
                 >
                   <Archive size={12} weight="regular" />
@@ -691,8 +841,8 @@ export function LeftExplorerBar() {
                   type="button"
                   disabled={!!gitBusy}
                   onClick={() => void runGitAction("Stash Pop", () => gitStash(activeProject.path, true))}
-                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-1.5 rounded-md border flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                   title="git stash pop"
                 >
                   <span>Pop</span>
@@ -707,7 +857,7 @@ export function LeftExplorerBar() {
                   placeholder="Rebase onto (e.g. main)"
                   className="flex-1 h-7 px-2 rounded-md border mono-font text-[11px] outline-none"
                   style={{
-                    borderColor: "var(--glass-border)",
+                    borderColor: "var(--line)",
                     background: "var(--surface-base)",
                     color: "var(--text-primary)",
                   }}
@@ -720,8 +870,8 @@ export function LeftExplorerBar() {
                       gitRebase(activeProject.path, rebaseTarget)
                     )
                   }
-                  className="h-7 px-2 rounded-md border text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  className="h-7 px-2 rounded-md border text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                 >
                   Rebase
                 </button>
@@ -734,8 +884,8 @@ export function LeftExplorerBar() {
                     )
                   }
                   title="Abort rebase"
-                  className="h-7 px-2 rounded-md border text-[11px] hover:bg-white/6 cursor-pointer disabled:opacity-45"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+                  className="h-7 px-2 rounded-md border text-[11px] hover:bg-[var(--hover)] cursor-pointer disabled:opacity-45"
+                  style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
                 >
                   Abort
                 </button>
@@ -766,8 +916,8 @@ export function LeftExplorerBar() {
           <button
             type="button"
             onClick={openDiffInCenter}
-            className="w-full h-7 flex items-center justify-center gap-1.5 rounded-md border text-[12px] font-medium hover:bg-white/5 transition-colors cursor-pointer"
-            style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+            className="w-full h-7 flex items-center justify-center gap-1.5 rounded-md border text-[12px] font-medium hover:bg-[var(--hover)] transition-colors cursor-pointer"
+            style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
           >
             <GitDiff size={14} weight="regular" />
             <span>Working tree diff</span>
@@ -781,7 +931,7 @@ export function LeftExplorerBar() {
                   <button
                     type="button"
                     onClick={() => void runGitAction("Stage all", () => gitStageFile(activeProject.path, "*"))}
-                    className="px-1.5 py-0.5 rounded hover:bg-white/8 cursor-pointer"
+                    className="px-1.5 py-0.5 rounded hover:bg-[var(--hover)] cursor-pointer"
                     title="Stage all changes"
                   >
                     + All
@@ -789,7 +939,7 @@ export function LeftExplorerBar() {
                   <button
                     type="button"
                     onClick={() => void runGitAction("Unstage all", () => gitUnstageFile(activeProject.path, "*"))}
-                    className="px-1.5 py-0.5 rounded hover:bg-white/8 cursor-pointer"
+                    className="px-1.5 py-0.5 rounded hover:bg-[var(--hover)] cursor-pointer"
                     title="Unstage all changes"
                   >
                     − All
@@ -800,7 +950,7 @@ export function LeftExplorerBar() {
             {gitOverview.changedFiles.map((f) => (
               <div
                 key={f.path}
-                className="group w-full h-7 flex items-center justify-between gap-1 px-1.5 rounded-md text-[12px] hover:bg-white/5 transition-colors"
+                className="group w-full h-7 flex items-center justify-between gap-1 px-1.5 rounded-md text-[12px] hover:bg-[var(--hover)] transition-colors"
               >
                 <button
                   type="button"
@@ -818,7 +968,7 @@ export function LeftExplorerBar() {
                       type="button"
                       onClick={() => void runGitAction(`Stage ${f.path}`, () => gitStageFile(activeProject.path, f.path))}
                       title="Stage file"
-                      className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 cursor-pointer"
+                      className="w-5 h-5 rounded flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
                       style={{ color: "var(--text-secondary)" }}
                     >
                       <Plus size={11} weight="bold" />
@@ -827,7 +977,7 @@ export function LeftExplorerBar() {
                       type="button"
                       onClick={() => void runGitAction(`Discard ${f.path}`, () => gitDiscardFile(activeProject.path, f.path))}
                       title="Discard changes"
-                      className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/10 cursor-pointer"
+                      className="w-5 h-5 rounded flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
                       style={{ color: "var(--sem-warning)" }}
                     >
                       <ArrowCounterClockwise size={11} weight="bold" />
@@ -839,7 +989,7 @@ export function LeftExplorerBar() {
           </div>
 
           {gitOverview.worktrees.length > 0 && (
-            <div className="space-y-1 pt-3 border-t" style={{ borderColor: "var(--glass-border)" }}>
+            <div className="space-y-1 pt-3 border-t" style={{ borderColor: "var(--line)" }}>
               <div className="text-[12px] font-medium pb-1 tabular-nums" style={{ color: "var(--text-muted)" }}>
                 Worktrees ({gitOverview.worktrees.length})
               </div>
@@ -857,7 +1007,7 @@ export function LeftExplorerBar() {
           )}
 
           {/* VS Code Source Control Graph */}
-          <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--glass-border)" }}>
+          <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--line)" }}>
             <button
               type="button"
               onClick={() => setGraphExpanded((v) => !v)}

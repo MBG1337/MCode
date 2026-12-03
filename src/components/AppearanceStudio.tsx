@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { motion } from "framer-motion";
 import {
   Bot,
   Check,
+  Clock,
   Copy,
   Cpu,
   FolderGit2,
@@ -21,9 +23,16 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS, DEFAULT_APPEARANCE } from "../store/appearancePresets";
 import { AI_PROVIDERS, useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
+import {
+  wakatimeGetStatus,
+  wakatimeRemoveKey,
+  wakatimeSaveKey,
+  type WakaTimeStatus,
+} from "../types/tauri";
 import type {
   AiProviderId,
   AnimationLevel,
@@ -46,6 +55,7 @@ type SettingsTabId =
   | "providers"
   | "code"
   | "discord"
+  | "wakatime"
   | "github"
   | "maintenance"
   | "about";
@@ -64,6 +74,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "providers", label: "Providers & Auth", icon: Bot, group: "Agents" },
   { id: "code", label: "Projects & Editor", icon: FolderGit2, group: "Code" },
   { id: "discord", label: "Discord RPC", icon: Radio, group: "Connections" },
+  { id: "wakatime", label: "WakaTime", icon: Clock, group: "Connections" },
   { id: "github", label: "GitHub", icon: Github, group: "Connections" },
   { id: "maintenance", label: "Maintenance", icon: Wrench, group: "System" },
   { id: "about", label: "About", icon: Info, group: "System" },
@@ -128,6 +139,18 @@ export function AppearanceStudio({
 
   const [keyInput, setKeyInput] = useState("");
   const [keySavedMsg, setKeySavedMsg] = useState<string | null>(null);
+  const [wakaKeyInput, setWakaKeyInput] = useState("");
+  const [wakaStatus, setWakaStatus] = useState<WakaTimeStatus>({
+    configured: false,
+    source: "none",
+    todayText: null,
+  });
+  const [wakaMsg, setWakaMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void wakatimeGetStatus().then(setWakaStatus).catch(() => {});
+  }, [open]);
   const [customBaseInput, setCustomBaseInput] = useState(customSettings.customBaseUrl);
   const [customModelsInput, setCustomModelsInput] = useState(
     customSettings.customModels.join(", ")
@@ -201,32 +224,30 @@ export function AppearanceStudio({
   let lastGroup: string | undefined;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[3px]"
       onClick={() => setOpen(false)}
     >
-      <div
-        className="w-full max-w-5xl h-[84vh] rounded-2xl border flex overflow-hidden shadow-2xl"
-        style={{
-          background: "var(--surface-shell)",
-          borderColor: "var(--glass-border)",
-          color: "var(--text-primary)",
-        }}
+      <motion.div
+        initial={{ opacity: 0, scale: 0.975, y: 10, filter: "blur(8px)" }}
+        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+        transition={spring.gentle}
+        className="w-full max-w-5xl h-[84vh] mcode-glass-palette flex overflow-hidden"
+        style={{ color: "var(--text-primary)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Left Navigation Rail */}
         <aside
           className="w-56 shrink-0 border-r flex flex-col"
-          style={{
-            background: "var(--surface-sidebar)",
-            borderColor: "var(--glass-border)",
-          }}
+          style={{ borderColor: "var(--line)", background: "var(--region-recessed)" }}
         >
           <div className="p-3">
             <div
               className="h-8 px-2.5 rounded-lg border flex items-center gap-2"
               style={{
-                borderColor: "var(--glass-border)",
+                borderColor: "var(--line)",
                 background: "var(--surface-base)",
               }}
             >
@@ -262,16 +283,19 @@ export function AppearanceStudio({
                   <button
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12px] transition-colors cursor-pointer text-left"
+                    className="pressable w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12px] cursor-pointer text-left hover:bg-[var(--hover)]"
                     style={{
-                      background: active ? "var(--surface-elevated)" : "transparent",
-                      color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                      background: active ? "var(--accent-soft)" : "transparent",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                      boxShadow: active
+                        ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent)"
+                        : "none",
                     }}
                   >
                     <Icon
                       className="w-3.5 h-3.5 shrink-0"
                       strokeWidth={1.5}
-                      style={{ color: active ? "var(--text-primary)" : "var(--text-muted)" }}
+                      style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
                     />
                     <span className="truncate">{item.label}</span>
                   </button>
@@ -286,7 +310,7 @@ export function AppearanceStudio({
           {/* Top Breadcrumb Header */}
           <header
             className="h-12 px-6 border-b flex items-center justify-between gap-3 shrink-0"
-            style={{ borderColor: "var(--glass-border)" }}
+            style={{ borderColor: "var(--line)" }}
           >
             <div className="flex items-center gap-2 text-[13px]">
               <span style={{ color: "var(--text-muted)" }}>Settings</span>
@@ -299,7 +323,7 @@ export function AppearanceStudio({
               <button
                 type="button"
                 onClick={handleRestoreDefaults}
-                className="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[12px] hover:bg-white/6 transition-colors cursor-pointer"
+                className="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[12px] hover:bg-[var(--hover)] transition-colors cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
                 <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -308,7 +332,7 @@ export function AppearanceStudio({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors cursor-pointer"
+                className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
                 title="Close Settings (Esc)"
               >
@@ -461,16 +485,17 @@ export function AppearanceStudio({
                             key={preset.id}
                             type="button"
                             onClick={() => onChange(preset.config)}
-                            className="t3-card p-3 text-left cursor-pointer hover:bg-white/4"
+                            className="t3-card rounded-xl p-3 text-left cursor-pointer hover:bg-[var(--hover)]"
                             style={{
-                              borderColor: active ? "var(--accent-border)" : "var(--glass-border)",
-                              background: active ? "var(--surface-elevated)" : "var(--surface-card)",
+                              borderColor: active ? "var(--accent-border)" : "var(--line)",
+                              background: active ? "var(--accent-soft)" : "rgba(255, 255, 255, 0.03)",
+                              boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.06)",
                             }}
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <span className="text-[12px] font-medium">{preset.name}</span>
                               <span
-                                className="w-3 h-3 rounded-full border border-white/20 shrink-0"
+                                className="w-3 h-3 rounded-full border border-[var(--line-strong)] shrink-0"
                                 style={{ background: preset.config.accentColor }}
                               />
                             </div>
@@ -485,17 +510,27 @@ export function AppearanceStudio({
 
                   <SettingsGroup title="Surface & Motion">
                     <SettingsRow
-                      title="Liquid Glass navbar"
-                      description="Translucent 38px top bar and floating command palette blur."
+                      title="Glassmorphism"
+                      description="Enable frosted glass blur across panels, navbar, and floating menus."
                     >
                       <ToggleSwitch
                         checked={config.liquidGlass}
                         onChange={(v) => patch({ liquidGlass: v })}
                       />
                     </SettingsRow>
+                    <div className="px-4 py-3">
+                      <SliderRow
+                        label="Glassmorphism blur"
+                        value={config.glassBlur ?? 18}
+                        unit="px"
+                        min={0}
+                        max={36}
+                        onChange={(v) => patch({ glassBlur: v })}
+                      />
+                    </div>
                     <SettingsRow
-                      title="Low-End / Eco Mode"
-                      description="Disables blur, animations, and background language servers for older GPUs."
+                      title="Power Saving Mode"
+                      description="Disables blur, animations, and background language servers to save battery and RAM."
                     >
                       <ToggleSwitch
                         checked={ecoMode}
@@ -563,14 +598,14 @@ export function AppearanceStudio({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t" style={{ borderColor: "var(--glass-border)" }}>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t" style={{ borderColor: "var(--line)" }}>
                         <ColorField label="Canvas" value={config.surfaceBase} onChange={(v) => patch({ surfaceBase: v })} />
                         <ColorField label="Elevated" value={config.surfaceElevated} onChange={(v) => patch({ surfaceElevated: v })} />
                         <ColorField label="Text" value={config.textPrimary} onChange={(v) => patch({ textPrimary: v })} />
                         <ColorField label="Muted" value={config.textMuted} onChange={(v) => patch({ textMuted: v })} />
                       </div>
 
-                      <div className="grid grid-cols-2 gap-4 pt-2 border-t" style={{ borderColor: "var(--glass-border)" }}>
+                      <div className="grid grid-cols-2 gap-4 pt-2 border-t" style={{ borderColor: "var(--line)" }}>
                         <SliderRow label="Interface font" value={config.uiFontSize} unit="px" min={12} max={16} onChange={(v) => patch({ uiFontSize: v })} />
                         <SliderRow label="Editor font" value={config.editorFontSize} unit="px" min={11} max={18} onChange={(v) => patch({ editorFontSize: v })} />
                       </div>
@@ -583,8 +618,8 @@ export function AppearanceStudio({
                         <button
                           type="button"
                           onClick={() => void copyJson()}
-                          className="h-7 flex items-center gap-1 px-2.5 rounded-md text-[12px] border hover:bg-white/6 cursor-pointer"
-                          style={{ borderColor: "var(--glass-border)" }}
+                          className="h-7 flex items-center gap-1 px-2.5 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
+                          style={{ borderColor: "var(--line)" }}
                         >
                           {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                           <span>{copied ? "Copied" : "Copy"}</span>
@@ -610,7 +645,7 @@ export function AppearanceStudio({
                         spellCheck={false}
                         className="w-full rounded-md p-3 mono-font text-[12px] border outline-none"
                         style={{
-                          borderColor: "var(--glass-border)",
+                          borderColor: "var(--line)",
                           background: "var(--surface-base)",
                           color: "var(--text-primary)",
                         }}
@@ -662,7 +697,7 @@ export function AppearanceStudio({
                           <button
                             type="button"
                             onClick={() => signInAgent(a.id)}
-                            className="h-7 px-2.5 rounded-md text-[12px] border hover:bg-white/6 cursor-pointer"
+                            className="h-7 px-2.5 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
                             style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
                           >
                             Sign in
@@ -671,8 +706,8 @@ export function AppearanceStudio({
                           <button
                             type="button"
                             onClick={() => installAgent(a.id)}
-                            className="h-7 px-2.5 rounded-md text-[12px] border hover:bg-white/6 cursor-pointer"
-                            style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                            className="h-7 px-2.5 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
+                            style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                           >
                             Install
                           </button>
@@ -697,13 +732,13 @@ export function AppearanceStudio({
                             }}
                             className="w-full h-8 px-2 rounded-md text-[12px] border outline-none cursor-pointer"
                             style={{
-                              borderColor: "var(--glass-border)",
+                              borderColor: "var(--line)",
                               background: "var(--surface-base)",
                               color: "var(--text-primary)",
                             }}
                           >
                             {AI_PROVIDERS.map((p) => (
-                              <option key={p.id} value={p.id} style={{ background: "#0d0f14", color: "#ededed" }}>
+                              <option key={p.id} value={p.id} style={{ background: "var(--surface-elevated)", color: "var(--text-primary)" }}>
                                 {p.label} {keyConfigured[p.id] ? "· Key saved" : ""}
                               </option>
                             ))}
@@ -735,7 +770,7 @@ export function AppearanceStudio({
                             placeholder={keyConfigured[aiProvider] ? "Enter new key to replace" : "Paste API key"}
                             className="w-full h-8 px-2.5 rounded-md text-[12px] mono-font border outline-none"
                             style={{
-                              borderColor: "var(--glass-border)",
+                              borderColor: "var(--line)",
                               background: "var(--surface-base)",
                               color: "var(--text-primary)",
                             }}
@@ -762,8 +797,8 @@ export function AppearanceStudio({
                               setKeySavedMsg("Key removed");
                             }}
                             title="Delete key from OS keyring"
-                            className="w-8 h-8 rounded-md border flex items-center justify-center hover:bg-white/6 cursor-pointer"
-                            style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+                            className="w-8 h-8 rounded-md border flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
+                            style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
                           >
                             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                           </button>
@@ -776,7 +811,7 @@ export function AppearanceStudio({
                         </div>
                       )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t" style={{ borderColor: "var(--glass-border)" }}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t" style={{ borderColor: "var(--line)" }}>
                         <div className="space-y-2">
                           <span className="text-[12px] font-medium block">Ollama local discovery</span>
                           <div className="flex gap-2">
@@ -786,7 +821,7 @@ export function AppearanceStudio({
                               placeholder="http://localhost:11434"
                               className="flex-1 h-8 px-2 rounded-md text-[12px] mono-font border outline-none"
                               style={{
-                                borderColor: "var(--glass-border)",
+                                borderColor: "var(--line)",
                                 background: "var(--surface-base)",
                                 color: "var(--text-primary)",
                               }}
@@ -801,8 +836,8 @@ export function AppearanceStudio({
                                 });
                                 await fetchOllamaModels();
                               }}
-                              className="h-8 px-2.5 rounded-md text-[12px] border flex items-center gap-1.5 hover:bg-white/6 cursor-pointer"
-                              style={{ borderColor: "var(--glass-border)" }}
+                              className="h-8 px-2.5 rounded-md text-[12px] border flex items-center gap-1.5 hover:bg-[var(--hover)] cursor-pointer"
+                              style={{ borderColor: "var(--line)" }}
                             >
                               <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
                               <span>{ollamaLoading ? "Checking" : "Discover"}</span>
@@ -825,7 +860,7 @@ export function AppearanceStudio({
                             placeholder="https://your-endpoint.example/v1"
                             className="w-full h-8 px-2 rounded-md text-[12px] mono-font border outline-none"
                             style={{
-                              borderColor: "var(--glass-border)",
+                              borderColor: "var(--line)",
                               background: "var(--surface-base)",
                               color: "var(--text-primary)",
                             }}
@@ -922,6 +957,83 @@ export function AppearanceStudio({
                 </SettingsGroup>
               )}
 
+              {activeTab === "wakatime" && (
+                <SettingsGroup title="WakaTime">
+                  <SettingsRow
+                    title="Status"
+                    description={
+                      wakaStatus.configured
+                        ? `Connected (${wakaStatus.source})${wakaStatus.todayText ? ` — ${wakaStatus.todayText} today` : ""}`
+                        : "Automatically reads ~/.wakatime.cfg or use an API key stored in OS keyring."
+                    }
+                  >
+                    <span
+                      className="text-[11px] mono-font"
+                      style={{ color: wakaStatus.configured ? "var(--sem-positive)" : "var(--text-muted)" }}
+                    >
+                      {wakaStatus.configured ? "Connected" : "Not configured"}
+                    </span>
+                  </SettingsRow>
+                  <SettingsRow
+                    title="WakaTime API Key"
+                    description="Saved securely in Windows Credential Manager."
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="password"
+                        value={wakaKeyInput}
+                        onChange={(e) => setWakaKeyInput(e.target.value)}
+                        placeholder="waka_..."
+                        className="h-7 w-48 px-2 rounded-md border text-[12px] mono-font outline-none select-text"
+                        style={{
+                          borderColor: "var(--line)",
+                          background: "var(--surface-base)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={!wakaKeyInput.trim()}
+                        onClick={() => {
+                          setWakaMsg(null);
+                          void wakatimeSaveKey(wakaKeyInput)
+                            .then((res) => {
+                              setWakaStatus(res);
+                              setWakaKeyInput("");
+                              setWakaMsg("Saved");
+                            })
+                            .catch((err) => setWakaMsg(String(err)));
+                        }}
+                        className="h-7 px-3 rounded-md text-[12px] font-medium cursor-pointer disabled:opacity-45"
+                        style={{ background: "var(--accent)", color: "#090b10" }}
+                      >
+                        Save
+                      </button>
+                      {wakaStatus.configured && wakaStatus.source === "keyring" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void wakatimeRemoveKey().then(() => {
+                              setWakaStatus({ configured: false, source: "none", todayText: null });
+                              setWakaMsg("Removed");
+                            });
+                          }}
+                          className="h-7 px-2.5 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
+                          style={{ borderColor: "var(--line)" }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </SettingsRow>
+                  {wakaMsg && (
+                    <div className="px-4 py-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                      {wakaMsg}
+                    </div>
+                  )}
+                </SettingsGroup>
+              )}
+
               {activeTab === "github" && (
                 <SettingsGroup title="GitHub">
                   <SettingsRow
@@ -932,8 +1044,8 @@ export function AppearanceStudio({
                       <button
                         type="button"
                         onClick={() => void signOutGithub()}
-                        className="h-7 px-3 rounded-md text-[12px] border hover:bg-white/6 cursor-pointer"
-                        style={{ borderColor: "var(--glass-border)" }}
+                        className="h-7 px-3 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
+                        style={{ borderColor: "var(--line)" }}
                       >
                         Sign out
                       </button>
@@ -958,8 +1070,8 @@ export function AppearanceStudio({
                         setOpen(false);
                         setSetupOpen(true);
                       }}
-                      className="h-7 px-3 rounded-md text-[12px] border hover:bg-white/6 cursor-pointer"
-                      style={{ borderColor: "var(--glass-border)" }}
+                      className="h-7 px-3 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
+                      style={{ borderColor: "var(--line)" }}
                     >
                       Open Setup
                     </button>
@@ -969,8 +1081,8 @@ export function AppearanceStudio({
                       <button
                         type="button"
                         onClick={onTestMinimize}
-                        className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1 hover:bg-white/6 cursor-pointer"
-                        style={{ borderColor: "var(--glass-border)" }}
+                        className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1 hover:bg-[var(--hover)] cursor-pointer"
+                        style={{ borderColor: "var(--line)" }}
                       >
                         <Minimize2 className="w-3.5 h-3.5" />
                         <span>Minimize</span>
@@ -978,8 +1090,8 @@ export function AppearanceStudio({
                       <button
                         type="button"
                         onClick={onToggleFullscreen}
-                        className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1 hover:bg-white/6 cursor-pointer"
-                        style={{ borderColor: "var(--glass-border)" }}
+                        className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1 hover:bg-[var(--hover)] cursor-pointer"
+                        style={{ borderColor: "var(--line)" }}
                       >
                         <Maximize2 className="w-3.5 h-3.5" />
                         <span>Fullscreen</span>
@@ -993,7 +1105,7 @@ export function AppearanceStudio({
                 <SettingsGroup title="About MCode">
                   <SettingsRow title="Version" description="Lightweight Tauri v2 + CodeMirror 6 IDE">
                     <span className="mono-font text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      v0.1.0
+                      v0.3.0
                     </span>
                   </SettingsRow>
                   <SettingsRow title="Author" description="Built with Rust, React, and TypeScript">
@@ -1006,8 +1118,8 @@ export function AppearanceStudio({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -1018,10 +1130,10 @@ function SettingsGroup({ title, children }: { title: string; children: ReactNode
         {title}
       </h3>
       <div
-        className="rounded-xl border divide-y overflow-hidden"
+        className="divide-y overflow-hidden rounded-xl border"
         style={{
-          background: "var(--surface-sidebar)",
-          borderColor: "var(--glass-border)",
+          background: "color-mix(in srgb, var(--surface-elevated) 22%, transparent)",
+          borderColor: "var(--line)",
         }}
       >
         {children}
@@ -1042,7 +1154,7 @@ function SettingsRow({
   return (
     <div
       className="px-4 py-3.5 flex items-center justify-between gap-4"
-      style={{ borderColor: "var(--glass-border)" }}
+      style={{ borderColor: "var(--line)" }}
     >
       <div className="min-w-0 space-y-0.5">
         <div className="text-[13px] font-medium" style={{ color: "var(--text-primary)" }}>
@@ -1102,13 +1214,13 @@ function SettingsSelect({
       onChange={(e) => onChange(e.target.value)}
       className="h-8 min-w-36 px-2.5 rounded-lg border text-[12px] outline-none cursor-pointer"
       style={{
-        borderColor: "var(--glass-border)",
+        borderColor: "var(--line)",
         background: "var(--surface-base)",
         color: "var(--text-primary)",
       }}
     >
       {options.map((o) => (
-        <option key={o.value} value={o.value} style={{ background: "#0d1017", color: "#f1f5f9" }}>
+        <option key={o.value} value={o.value} style={{ background: "var(--surface-elevated)", color: "var(--text-primary)" }}>
           {o.label}
         </option>
       ))}
@@ -1168,7 +1280,7 @@ function ColorField({
       </span>
       <div
         className="h-8 flex items-center gap-2 px-2 rounded-md border"
-        style={{ borderColor: "var(--glass-border)", background: "var(--surface-base)" }}
+        style={{ borderColor: "var(--line)", background: "var(--surface-base)" }}
       >
         <input
           type="color"

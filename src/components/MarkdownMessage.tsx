@@ -72,7 +72,7 @@ function extractThoughtsAndBlocks(raw: string): {
     if (!inFence) {
       const t = line.trim();
       if (
-        /^(?:Analyzed|Analyzing|Read|Reading|Inspected|Inspecting|Searched|Searching|Edited|Editing|Created|Creating|Updated|Updating|Ran|Running)\s+.{2,140}$/.test(
+        /^(?:Analyzed|Analyzing|Read|Reading|Inspected|Inspecting|Searched|Searching|Edited|Editing|Created|Creating|Updated|Updating|Ran|Running|Task)\s+.{2,140}$/.test(
           t
         )
       ) {
@@ -202,7 +202,7 @@ function renderInline(text: string): ReactNode[] {
             key={key++}
             type="button"
             onClick={() => void useIdeStore.getState().openFile(fsPath)}
-            className="inline-flex items-center gap-1 px-1 py-0.2 rounded text-[12px] mono-font underline decoration-dotted hover:bg-white/8 cursor-pointer"
+            className="inline-flex items-center gap-1 px-1 py-0.2 rounded text-[12px] mono-font underline decoration-dotted hover:bg-[var(--hover)] cursor-pointer"
             style={{ color: "var(--accent)" }}
             title={fsPath}
           >
@@ -233,7 +233,7 @@ function renderInline(text: string): ReactNode[] {
           style={{
             background: "var(--surface-elevated)",
             color: "var(--text-primary)",
-            border: "1px solid var(--glass-border)",
+            border: "1px solid var(--line)",
           }}
         >
           {seg.slice(1, -1)}
@@ -279,28 +279,32 @@ const ThoughtProcessCard = memo(function ThoughtProcessCard({
   const analyzeCount = steps.filter((s) => s.kind === "analyze" || s.kind === "search").length;
   const editCount = steps.filter((s) => s.kind === "edit").length;
 
+  const runCount = steps.filter((s) => s.kind === "run").length;
+  const searchCount = steps.filter((s) => s.kind === "search").length;
+
   const summaryParts: string[] = [];
-  if (analyzeCount > 0) summaryParts.push(`Analyzed ${analyzeCount}`);
-  if (editCount > 0) summaryParts.push(`Edited ${editCount}`);
+  if (analyzeCount > 0 || searchCount > 0) summaryParts.push("Explored files");
+  if (runCount > 0) summaryParts.push("ran commands");
+  if (editCount > 0) summaryParts.push("edited files");
   const summaryText =
     summaryParts.length > 0
-      ? summaryParts.join(" · ")
+      ? summaryParts.join(", ")
       : isStreaming
       ? "Thinking…"
       : `Thought process (${steps.length})`;
 
   return (
     <div
-      className="rounded-lg border overflow-hidden my-1.5"
+      className="rounded-xl border overflow-hidden my-1.5"
       style={{
-        borderColor: "var(--glass-border)",
-        background: "rgba(13, 16, 23, 0.7)",
+        borderColor: "var(--line)",
+        background: "var(--surface-card)",
       }}
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="w-full h-7 px-2.5 flex items-center justify-between gap-2 text-[11px] hover:bg-white/4 transition-colors cursor-pointer"
+        className="w-full h-7 px-2.5 flex items-center justify-between gap-2 text-[11px] hover:bg-[var(--hover)] transition-colors cursor-pointer"
         style={{ color: "var(--text-muted)" }}
       >
         <span className="flex items-center gap-1.5 min-w-0">
@@ -326,7 +330,7 @@ const ThoughtProcessCard = memo(function ThoughtProcessCard({
       {expanded && (
         <div
           className="px-3 py-2 border-t space-y-1.5 max-h-48 overflow-y-auto"
-          style={{ borderColor: "var(--glass-border)" }}
+          style={{ borderColor: "var(--line)" }}
         >
           {steps.map((step, i) => {
             const Icon =
@@ -434,14 +438,14 @@ const CodeBlockCard = memo(function CodeBlockCard({
     <div
       className="rounded-lg border overflow-hidden my-2"
       style={{
-        borderColor: "var(--glass-border)",
+        borderColor: "var(--line)",
         background: "var(--surface-base)",
       }}
     >
       <div
         className="h-7 px-2.5 border-b flex items-center justify-between gap-2 text-[11px]"
         style={{
-          borderColor: "var(--glass-border)",
+          borderColor: "var(--line)",
           background: "var(--surface-sidebar)",
           color: "var(--text-muted)",
         }}
@@ -475,7 +479,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
                 <button
                   type="button"
                   onClick={handleReject}
-                  className="h-5 px-1.5 rounded flex items-center gap-1 border hover:bg-white/8 cursor-pointer"
+                  className="h-5 px-1.5 rounded flex items-center gap-1 border hover:bg-[var(--hover)] cursor-pointer"
                   style={{
                     borderColor: "rgba(229, 72, 77, 0.35)",
                     color: "var(--sem-negative)",
@@ -491,7 +495,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="h-5 px-2 rounded flex items-center gap-1 hover:bg-white/8 transition-colors cursor-pointer"
+            className="h-5 px-2 rounded flex items-center gap-1 hover:bg-[var(--hover)] transition-colors cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
             title="Copy code"
           >
@@ -585,7 +589,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
             <div
               key={idx}
               className="overflow-x-auto rounded-lg border my-2"
-              style={{ borderColor: "var(--glass-border)" }}
+              style={{ borderColor: "var(--line)" }}
             >
               <table className="w-full text-left border-collapse text-[12px]">
                 <thead>
@@ -594,7 +598,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
                       <th
                         key={ci}
                         className="px-2.5 py-1.5 font-medium border-b"
-                        style={{ borderColor: "var(--glass-border)", color: "var(--text-primary)" }}
+                        style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
                       >
                         {renderInline(cell)}
                       </th>
@@ -606,7 +610,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
                     <tr
                       key={ri}
                       className="border-t"
-                      style={{ borderColor: "var(--glass-border)" }}
+                      style={{ borderColor: "var(--line)" }}
                     >
                       {row.map((cell, ci) => (
                         <td
@@ -653,7 +657,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
                   <hr
                     key={lineIdx}
                     className="my-2 border-0 border-t"
-                    style={{ borderColor: "var(--glass-border)" }}
+                    style={{ borderColor: "var(--line)" }}
                   />
                 );
               }

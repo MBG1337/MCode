@@ -68,33 +68,43 @@ pub fn watch_workspace(
     let emit_root = root.clone();
 
     std::thread::spawn(move || {
+        let mut first_event: Option<Instant> = None;
         let mut last_event: Option<Instant> = None;
         loop {
             if stop_clone.load(Ordering::Relaxed) {
                 break;
             }
-            match rx.recv_timeout(Duration::from_millis(120)) {
+            match rx.recv_timeout(Duration::from_millis(60)) {
                 Ok(Ok(event)) => {
                     let relevant = event.paths.iter().any(|p| !is_ignored_path(p));
                     if relevant {
-                        last_event = Some(Instant::now());
+                        let now = Instant::now();
+                        if first_event.is_none() {
+                            first_event = Some(now);
+                        }
+                        last_event = Some(now);
                     }
                 }
                 Ok(Err(_)) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(t) = last_event {
-                        if t.elapsed() >= Duration::from_millis(250) {
-                            last_event = None;
-                            let _ = app.emit(
-                                "fs-changed",
-                                FsChangedPayload {
-                                    root: emit_root.clone(),
-                                },
-                            );
-                        }
-                    }
-                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            let should_emit = match (first_event, last_event) {
+                (Some(first), Some(last)) => {
+                    last.elapsed() >= Duration::from_millis(90)
+                        || first.elapsed() >= Duration::from_millis(180)
+                }
+                _ => false,
+            };
+            if should_emit {
+                first_event = None;
+                last_event = None;
+                let _ = app.emit(
+                    "fs-changed",
+                    FsChangedPayload {
+                        root: emit_root.clone(),
+                    },
+                );
             }
         }
     });

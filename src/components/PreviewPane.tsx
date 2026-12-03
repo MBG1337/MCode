@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Laptop, RefreshCw, Smartphone, Tablet } from "lucide-react";
+import { ExternalLink, FileCode2, Laptop, RefreshCw, Smartphone, Tablet } from "lucide-react";
+import { isHtmlPreviewFile, useIdeStore } from "../store/useIdeStore";
 import { ensurePreviewProxy } from "../types/tauri";
 
 type ViewportSize = "desktop" | "tablet" | "mobile";
@@ -7,12 +8,43 @@ type ViewportSize = "desktop" | "tablet" | "mobile";
 const QUICK_PORTS = [3000, 5173, 1420, 4321, 8080];
 
 export function PreviewPane() {
-  const [urlInput, setUrlInput] = useState("http://localhost:5173");
-  const [activeUrl, setActiveUrl] = useState("http://localhost:5173");
-  const [proxiedUrl, setProxiedUrl] = useState("http://localhost:5173");
+  const detectedPreviewUrl = useIdeStore((s) => s.detectedPreviewUrl);
+  const activeCenterTarget = useIdeStore((s) => s.activeCenterTarget);
+  const openTabs = useIdeStore((s) => s.openTabs);
+  const drafts = useIdeStore((s) => s.drafts);
+
+  const activeHtmlTab =
+    openTabs.find((t) => t.path === activeCenterTarget && isHtmlPreviewFile(t.name)) ??
+    openTabs.find((t) => isHtmlPreviewFile(t.name)) ??
+    null;
+  const htmlContent = activeHtmlTab
+    ? drafts[activeHtmlTab.path] ?? activeHtmlTab.savedContent
+    : null;
+
+  const initialUrl = detectedPreviewUrl ?? "http://localhost:5173";
+  const [mode, setMode] = useState<"url" | "html">(
+    !detectedPreviewUrl && activeHtmlTab ? "html" : "url"
+  );
+  const [urlInput, setUrlInput] = useState(initialUrl);
+  const [activeUrl, setActiveUrl] = useState(initialUrl);
+  const [proxiedUrl, setProxiedUrl] = useState(initialUrl);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportSize>("desktop");
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    if (detectedPreviewUrl) {
+      setUrlInput(detectedPreviewUrl);
+      setActiveUrl(detectedPreviewUrl);
+      setMode("url");
+    }
+  }, [detectedPreviewUrl]);
+
+  useEffect(() => {
+    if (!detectedPreviewUrl && activeHtmlTab) {
+      setMode("html");
+    }
+  }, [activeHtmlTab?.path, detectedPreviewUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +91,7 @@ export function PreviewPane() {
       setUrlError(null);
       setUrlInput(parsed.toString());
       setActiveUrl(parsed.toString());
+      setMode("url");
       setReloadNonce((n) => n + 1);
     } catch {
       setUrlError("Enter a valid localhost URL.");
@@ -72,7 +105,7 @@ export function PreviewPane() {
     <div className="h-full flex flex-col">
       <div
         className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2"
-        style={{ borderColor: "var(--glass-border)" }}
+        style={{ borderColor: "var(--line)" }}
       >
         <form
           onSubmit={(e) => {
@@ -84,7 +117,7 @@ export function PreviewPane() {
           <button
             type="button"
             onClick={() => setReloadNonce((n) => n + 1)}
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer"
             title="Reload preview"
             style={{ color: "var(--text-muted)" }}
           >
@@ -96,7 +129,7 @@ export function PreviewPane() {
             placeholder="http://localhost:5173"
             className="flex-1 h-7 px-2 rounded-md text-[12px] mono-font border outline-none select-text"
             style={{
-              borderColor: "var(--glass-border)",
+              borderColor: "var(--line)",
               background: "var(--surface-card)",
               color: "var(--text-primary)",
             }}
@@ -111,6 +144,21 @@ export function PreviewPane() {
         </form>
 
         <div className="flex items-center gap-1 flex-wrap">
+          {activeHtmlTab && (
+            <button
+              type="button"
+              onClick={() => setMode(mode === "html" ? "url" : "html")}
+              title={`Live preview ${activeHtmlTab.name}`}
+              className="h-6 px-2 rounded text-[12px] mono-font border flex items-center gap-1 transition-colors cursor-pointer"
+              style={{
+                borderColor: mode === "html" ? "var(--accent-border)" : "var(--line)",
+                color: mode === "html" ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              <FileCode2 className="w-3 h-3" strokeWidth={1.5} />
+              <span>{activeHtmlTab.name}</span>
+            </button>
+          )}
           {QUICK_PORTS.map((port) => {
             const active = activeUrl === `http://localhost:${port}`;
             return (
@@ -120,7 +168,7 @@ export function PreviewPane() {
                 onClick={() => navigate(`http://localhost:${port}`)}
                 className="h-6 px-2 rounded text-[12px] mono-font border transition-colors cursor-pointer"
                 style={{
-                  borderColor: active ? "var(--accent-border)" : "var(--glass-border)",
+                  borderColor: active ? "var(--accent-border)" : "var(--line)",
                   color: active ? "var(--accent)" : "var(--text-muted)",
                 }}
               >
@@ -129,7 +177,7 @@ export function PreviewPane() {
             );
           })}
 
-          <div className="w-px h-4 mx-1" style={{ background: "var(--glass-border)" }} />
+          <div className="w-px h-4 mx-1" style={{ background: "var(--line)" }} />
 
           <button
             type="button"
@@ -163,7 +211,7 @@ export function PreviewPane() {
             target="_blank"
             rel="noreferrer"
             title="Open in browser"
-            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors"
+            className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors"
             style={{ color: "var(--text-muted)" }}
           >
             <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -182,16 +230,26 @@ export function PreviewPane() {
           style={{
             width: frameWidth,
             maxWidth: "100%",
-            borderColor: "var(--glass-border)",
+            borderColor: "var(--line)",
           }}
         >
-          <iframe
-            key={`${proxiedUrl}-${reloadNonce}`}
-            src={proxiedUrl}
-            title="MCode preview"
-            sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
-            className="w-full h-full border-0"
-          />
+          {mode === "html" && htmlContent !== null ? (
+            <iframe
+              key={`html-${activeHtmlTab?.path}-${reloadNonce}`}
+              srcDoc={htmlContent}
+              title="MCode HTML preview"
+              sandbox="allow-scripts allow-forms allow-modals"
+              className="w-full h-full border-0"
+            />
+          ) : (
+            <iframe
+              key={`${proxiedUrl}-${reloadNonce}`}
+              src={proxiedUrl}
+              title="MCode preview"
+              sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
+              className="w-full h-full border-0"
+            />
+          )}
         </div>
       </div>
     </div>

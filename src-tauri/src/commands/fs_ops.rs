@@ -236,6 +236,24 @@ pub async fn read_text_file(
 }
 
 #[tauri::command]
+pub async fn read_binary_file(
+    state: State<'_, WorkspaceRegistry>,
+    path: String,
+) -> Result<Vec<u8>, String> {
+    check_path_in_workspaces(&state, Path::new(&path))?;
+    tokio::task::spawn_blocking(move || {
+        let file_path = PathBuf::from(&path);
+        let metadata = fs::metadata(&file_path).map_err(|e| format!("Cannot stat file: {e}"))?;
+        if metadata.len() > 100 * 1024 * 1024 {
+            return Err("File exceeds 100MB 3D viewer limit".to_string());
+        }
+        fs::read(&file_path).map_err(|e| format!("Cannot read binary file: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn write_text_file(
     state: State<'_, WorkspaceRegistry>,
     path: String,
@@ -272,6 +290,70 @@ pub async fn create_entry(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn rename_entry(
+    state: State<'_, WorkspaceRegistry>,
+    old_path: String,
+    new_path: String,
+) -> Result<(), String> {
+    check_path_in_workspaces(&state, Path::new(&old_path))?;
+    check_path_in_workspaces(&state, Path::new(&new_path))?;
+    tokio::task::spawn_blocking(move || {
+        let src = PathBuf::from(&old_path);
+        let dst = PathBuf::from(&new_path);
+        if dst.exists() {
+            return Err("Target path already exists".to_string());
+        }
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating parent dirs: {e}"))?;
+        }
+        fs::rename(&src, &dst).map_err(|e| format!("Failed renaming entry: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_entry(
+    state: State<'_, WorkspaceRegistry>,
+    path: String,
+) -> Result<(), String> {
+    check_path_in_workspaces(&state, Path::new(&path))?;
+    tokio::task::spawn_blocking(move || {
+        let target = PathBuf::from(&path);
+        if !target.exists() {
+            return Ok(());
+        }
+        if target.is_dir() {
+            fs::remove_dir_all(&target).map_err(|e| format!("Failed deleting directory: {e}"))
+        } else {
+            fs::remove_file(&target).map_err(|e| format!("Failed deleting file: {e}"))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn reveal_in_explorer(
+    state: State<'_, WorkspaceRegistry>,
+    path: String,
+) -> Result<(), String> {
+    check_path_in_workspaces(&state, Path::new(&path))?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.replace('/', "\\")))
+            .spawn()
+            .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+    }
+    Ok(())
 }
 
 #[tauri::command]

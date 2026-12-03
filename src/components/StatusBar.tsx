@@ -1,20 +1,34 @@
-import { Broadcast, Cpu, GitBranch, Palette, Sparkle, TerminalWindow } from "@phosphor-icons/react";
-import { APPEARANCE_PRESETS } from "../store/appearancePresets";
-import { useAiStore } from "../store/useAiStore";
+import { useEffect, useState } from "react";
+import { Clock, Cpu, GitBranch } from "@phosphor-icons/react";
 import { useIdeStore } from "../store/useIdeStore";
+import { wakatimeGetStatus, wakatimeSendHeartbeat } from "../types/tauri";
 
 function detectLang(name?: string): string {
   if (!name) return "Plain Text";
   const lower = name.toLowerCase();
-  if (lower.endsWith(".tsx")) return "TypeScript React";
+  if (lower.endsWith(".tsx")) return "TypeScript JSX";
   if (lower.endsWith(".ts")) return "TypeScript";
-  if (lower.endsWith(".jsx")) return "JavaScript React";
+  if (lower.endsWith(".jsx")) return "JavaScript JSX";
   if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "JavaScript";
   if (lower.endsWith(".rs")) return "Rust";
-  if (lower.endsWith(".json")) return "JSON";
+  if (lower.endsWith(".py") || lower.endsWith(".pyw")) return "Python";
+  if (lower.endsWith(".go")) return "Go";
+  if (lower.endsWith(".php")) return "PHP";
+  if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") || lower.endsWith(".hpp")) return "C++";
+  if (lower.endsWith(".c") || lower.endsWith(".h")) return "C";
+  if (lower.endsWith(".java")) return "Java";
+  if (lower.endsWith(".sql")) return "SQL";
+  if (lower.endsWith(".svg")) return "SVG";
+  if (lower.endsWith(".xml")) return "XML";
+  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "YAML";
+  if (lower.endsWith(".json") || lower.endsWith(".jsonc")) return "JSON";
   if (lower.endsWith(".css")) return "CSS";
-  if (lower.endsWith(".html")) return "HTML";
-  if (lower.endsWith(".md")) return "Markdown";
+  if (lower.endsWith(".scss")) return "SCSS";
+  if (lower.endsWith(".sass")) return "Sass";
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "HTML";
+  if (lower.endsWith(".md") || lower.endsWith(".mdx")) return "Markdown";
+  if (lower.endsWith(".glb")) return "3D Model (GLB)";
+  if (lower.endsWith(".gltf")) return "3D Model (glTF)";
   return "Text";
 }
 
@@ -25,163 +39,169 @@ export function StatusBar() {
     return t?.worktreePath ? t.branch : null;
   });
   const lintCount = useIdeStore((s) => s.diagnostics.length);
+  const activeCenterTarget = useIdeStore((s) => s.activeCenterTarget);
+  const activeProject = useIdeStore((s) =>
+    s.projects.find((p) => p.id === s.activeProjectId)
+  );
   const activeFileName = useIdeStore((s) => {
     if (!s.activeCenterTarget || s.activeCenterTarget.startsWith("special:")) return null;
     return s.openTabs.find((t) => t.path === s.activeCenterTarget)?.name ?? null;
   });
   const activeFileStats = useIdeStore((s) => s.activeFileStats);
-  const agents = useIdeStore((s) => s.envInfo.agents);
+  const cursorPos = useIdeStore((s) => s.cursorPos);
+  const wordWrap = useIdeStore((s) => s.wordWrap);
+  const tabSize = useIdeStore((s) => s.tabSize);
   const ecoMode = useIdeStore((s) => s.ecoMode);
-  const lspStatus = useIdeStore((s) => s.lspStatus);
-  const rpcStatus = useIdeStore((s) => s.rpcStatus);
-  const presetId = useIdeStore((s) => s.appearance.presetId);
-  const authMode = useAiStore((s) => s.authMode);
-  const selectedAgent = useAiStore((s) => s.selectedAgent);
-  const agentStatuses = useAiStore((s) => s.agentStatuses);
-  const aiProvider = useAiStore((s) => s.provider);
-  const aiModelId = useAiStore((s) => s.modelId);
-  const aiPillLabel =
-    authMode === "agent"
-      ? agentStatuses.find((a) => a.id === selectedAgent)?.label ?? selectedAgent
-      : aiModelId || aiProvider;
-  const rightAiOpen = useIdeStore((s) => s.rightAiOpen);
-  const setRightAiOpen = useIdeStore((s) => s.setRightAiOpen);
-  const activePluginThemeLabel = useIdeStore((s) => {
-    if (!s.activePluginThemeId) return null;
-    return s.pluginRegistry.themes.find((t) => t.id === s.activePluginThemeId)?.label ?? null;
-  });
 
   const toggleEcoMode = useIdeStore((s) => s.toggleEcoMode);
-  const runEslintScan = useIdeStore((s) => s.runEslintScan);
-  const bottomOpen = useIdeStore((s) => s.bottomOpen);
+  const toggleWordWrap = useIdeStore((s) => s.toggleWordWrap);
+  const toggleTabSize = useIdeStore((s) => s.toggleTabSize);
+  const setPaletteOpen = useIdeStore((s) => s.setPaletteOpen);
+  const selectLeftTab = useIdeStore((s) => s.selectLeftTab);
   const setBottomOpen = useIdeStore((s) => s.setBottomOpen);
+  const setBottomTab = useIdeStore((s) => s.setBottomTab);
+  const runEslintScan = useIdeStore((s) => s.runEslintScan);
   const setAppearanceOpen = useIdeStore((s) => s.setAppearanceOpen);
 
+  const [wakaText, setWakaText] = useState<string | null>(null);
+  const [wakaConfigured, setWakaConfigured] = useState(false);
+
   const branch = activeThreadBranch ?? gitBranch;
-  const readyAgents = agents.filter((a) => a.available).map((a) => a.name);
-  const themeLabel =
-    activePluginThemeLabel ??
-    APPEARANCE_PRESETS.find((p) => p.id === presetId)?.name ??
-    "Custom";
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadWaka = () => {
+      void wakatimeGetStatus()
+        .then((res) => {
+          if (cancelled) return;
+          setWakaConfigured(res.configured);
+          setWakaText(res.todayText);
+        })
+        .catch(() => {});
+    };
+    loadWaka();
+    const id = window.setInterval(loadWaka, 180_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeCenterTarget || activeCenterTarget.startsWith("special:") || !activeFileName) {
+      return;
+    }
+    void wakatimeSendHeartbeat({
+      entity: activeCenterTarget,
+      project: activeProject?.name ?? "MCode",
+      language: detectLang(activeFileName),
+      isWrite: false,
+    }).catch(() => {});
+  }, [activeCenterTarget, activeFileName, activeProject?.name]);
 
   return (
     <footer
-      className="h-7 shrink-0 border-t px-3 flex items-center justify-between text-[12px] leading-none tabular-nums overflow-hidden"
+      className="h-7 shrink-0 border-t px-2 flex items-center justify-between text-[11.5px] leading-none tabular-nums overflow-hidden select-none"
       style={{
-        background: "var(--surface-sidebar)",
-        borderColor: "var(--glass-border)",
+        background: "color-mix(in srgb, var(--surface-shell) 58%, transparent)",
+        backdropFilter: ecoMode ? "none" : "blur(var(--glass-blur)) saturate(160%)",
+        WebkitBackdropFilter: ecoMode ? "none" : "blur(var(--glass-blur)) saturate(160%)",
+        borderColor: "var(--line)",
         color: "var(--text-muted)",
       }}
     >
-      <div className="flex items-center gap-4 min-w-0">
-        <span className="flex items-center gap-1 mono-font">
-          <GitBranch size={13} weight="bold" />
-          <span>{branch}</span>
-        </span>
+      <div className="flex items-center gap-0.5 min-w-0">
+        <button
+          type="button"
+          onClick={() => selectLeftTab("git")}
+          className="pressable h-6 px-2 flex items-center gap-1.5 rounded-md min-w-0 hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          title="Source Control (Ctrl+Shift+G)"
+        >
+          <GitBranch size={12} weight="bold" style={{ color: "var(--accent)", opacity: 0.9 }} />
+          <span className="mono-font truncate max-w-44">{branch}</span>
+        </button>
 
         <button
           type="button"
-          onClick={() => void runEslintScan()}
-          className="flex items-center gap-2 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          title="Run ESLint"
+          onClick={() => {
+            setBottomOpen(true);
+            setBottomTab("eslint");
+            void runEslintScan();
+          }}
+          className="pressable h-6 px-2 flex items-center gap-1.5 rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          title="Problems / ESLint (Ctrl+Shift+M)"
         >
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
             style={{ background: lintCount > 0 ? "var(--sem-warning)" : "var(--sem-positive)" }}
           />
-          <span>{lintCount > 0 ? `${lintCount} ESLint` : "ESLint 0"}</span>
+          <span>{lintCount > 0 ? `${lintCount} issues` : "0 issues"}</span>
         </button>
-
-        <span className="hidden sm:inline truncate">
-          {readyAgents.length > 0 ? `CLI: ${readyAgents.join(", ")}` : "CLI: local"}
-        </span>
       </div>
 
-      <div className="flex items-center gap-4 shrink-0">
+      <div className="flex items-center gap-0.5 shrink-0">
         {activeFileName && (
           <>
-            <span className="hidden md:inline mono-font">
-              {activeFileStats.lines} ln · {activeFileStats.words} w · {activeFileStats.bytes} B
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true, ":")}
+              title="Go to Line (Ctrl+G)"
+              className="pressable h-6 px-2 flex items-center mono-font rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Ln {cursorPos.line}, Col {cursorPos.col}
+              {cursorPos.selected > 0 ? ` (${cursorPos.selected} sel)` : ""}
+            </button>
+            <button
+              type="button"
+              onClick={toggleTabSize}
+              title="Switch Indentation (2 / 4 spaces)"
+              className="pressable hidden sm:flex h-6 px-2 items-center rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Spaces: {tabSize}
+            </button>
+            <span className="hidden lg:flex h-6 px-1.5 items-center">UTF-8</span>
+            <button
+              type="button"
+              onClick={toggleWordWrap}
+              title="Toggle Word Wrap (Alt+Z)"
+              className="pressable hidden md:flex h-6 px-2 items-center rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              style={{ color: wordWrap ? "var(--accent)" : undefined }}
+            >
+              {wordWrap ? "Wrap" : "No Wrap"}
+            </button>
+            <span className="hidden xl:flex h-6 px-1.5 items-center mono-font">
+              {activeFileStats.lines} ln
             </span>
-            <span>{detectLang(activeFileName)}</span>
+            <span className="h-6 px-2 flex items-center">{detectLang(activeFileName)}</span>
           </>
         )}
 
         <button
           type="button"
-          onClick={() => setRightAiOpen(!rightAiOpen)}
-          title="Toggle AI Panel & Model"
-          className="flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          onClick={() => setAppearanceOpen(true)}
+          title={wakaConfigured ? "WakaTime active — click to manage" : "Configure WakaTime"}
+          className="pressable h-6 px-2 flex items-center gap-1.5 rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          <Sparkle size={13} weight="duotone" style={{ color: "var(--accent)" }} />
-          <span className="mono-font truncate max-w-36">{aiPillLabel}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void toggleEcoMode()}
-          title={lspStatus.message}
-          className="flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-        >
-          <Cpu
-            size={13}
+          <Clock
+            size={12}
             weight="regular"
-            style={{ color: ecoMode ? "var(--sem-positive)" : "var(--text-muted)" }}
+            style={{ color: wakaConfigured ? "var(--accent)" : "var(--text-muted)" }}
           />
-          <span>
-            {ecoMode
-              ? "Low-End"
-              : lspStatus.activeServers.length > 0
-              ? `LSP: ${lspStatus.activeServers.join(", ")}`
-              : "LSP idle"}
-          </span>
+          <span>{wakaText ?? (wakaConfigured ? "WakaTime" : "WakaTime off")}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setAppearanceOpen(true)}
-          title={rpcStatus.message}
-          className="flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-        >
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{
-              background: rpcStatus.connected
-                ? "var(--sem-positive)"
-                : rpcStatus.enabled
-                ? "var(--sem-warning)"
-                : "var(--text-muted)",
-            }}
-          />
-          <Broadcast size={13} weight="regular" />
-          <span className="hidden sm:inline">Discord RPC</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setBottomOpen(!bottomOpen)}
-          className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-        >
-          <TerminalWindow size={13} weight="regular" />
-          <span>PTY</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setAppearanceOpen(true)}
-          className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          title="Settings"
-        >
-          <Palette size={13} weight="regular" />
-          <span className="hidden sm:inline">{themeLabel}</span>
-        </button>
-
-        <span
-          className="hidden md:inline pl-2 border-l text-[11px]"
-          style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
-        >
-          Made by MBG
-        </span>
+        {ecoMode && (
+          <button
+            type="button"
+            onClick={() => void toggleEcoMode()}
+            title="Power Saving Mode: On (click to turn Off)"
+            className="pressable h-6 px-2 flex items-center gap-1 rounded-md hover:bg-[var(--hover)] cursor-pointer"
+            style={{ color: "var(--sem-positive)" }}
+          >
+            <Cpu size={12} weight="regular" />
+            <span>Power Saving</span>
+          </button>
+        )}
       </div>
     </footer>
   );

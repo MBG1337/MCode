@@ -1,6 +1,6 @@
 [package]
 name = "mcode"
-version = "0.1.0"
+version = "0.3.0"
 description = "MCode — low-footprint native IDE"
 authors = ["MCode"]
 edition = "2021"

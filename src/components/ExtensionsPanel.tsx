@@ -44,7 +44,7 @@ export function ExtensionsPanel({
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {/* Search + Local VSIX */}
-      <div className="p-2 border-b space-y-2 shrink-0" style={{ borderColor: "var(--glass-border)" }}>
+      <div className="p-2 border-b space-y-2 shrink-0" style={{ borderColor: "var(--line)" }}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -53,10 +53,10 @@ export function ExtensionsPanel({
           className="flex items-center gap-2"
         >
           <div
-            className="flex-1 h-8 flex items-center gap-2 px-2 rounded-md border"
+            className="flex-1 h-8 flex items-center gap-2 px-2.5 rounded-xl border"
             style={{
-              borderColor: "var(--glass-border)",
-              background: "var(--surface-base)",
+              borderColor: "var(--line)",
+              background: "rgba(255, 255, 255, 0.035)",
             }}
           >
             <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} style={{ color: "var(--text-muted)" }} />
@@ -73,8 +73,8 @@ export function ExtensionsPanel({
             onClick={() => onSearch(query)}
             disabled={searching}
             title="Refresh Open VSX themes"
-            className="w-8 h-8 rounded-md border flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-            style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+            className="w-8 h-8 rounded-xl border flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+            style={{ borderColor: "var(--line)", color: "var(--text-muted)", background: "rgba(255, 255, 255, 0.03)" }}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${searching ? "animate-spin" : ""}`} strokeWidth={1.5} />
           </button>
@@ -82,8 +82,8 @@ export function ExtensionsPanel({
             type="button"
             onClick={onInstallLocalVsix}
             title="Install local .vsix theme"
-            className="w-8 h-8 rounded-md border flex items-center justify-center hover:bg-white/6 transition-colors cursor-pointer shrink-0"
-            style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+            className="w-8 h-8 rounded-xl border flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer shrink-0"
+            style={{ borderColor: "var(--line)", color: "var(--text-muted)", background: "rgba(255, 255, 255, 0.03)" }}
           >
             <FolderUp className="w-4 h-4" strokeWidth={1.5} />
           </button>
@@ -131,10 +131,11 @@ export function ExtensionsPanel({
                     key={theme.id}
                     type="button"
                     onClick={() => onSelectTheme(active ? null : theme.id)}
-                    className="w-full t3-card px-2 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-white/5"
+                    className="w-full t3-card rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--hover)]"
                     style={{
-                      borderColor: active ? "var(--accent-border)" : "var(--glass-border)",
-                      background: active ? "var(--surface-elevated)" : "var(--surface-card)",
+                      borderColor: active ? "var(--accent-border)" : "var(--line)",
+                      background: active ? "var(--accent-soft)" : "rgba(255, 255, 255, 0.03)",
+                      boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.05)",
                     }}
                   >
                     <span className="flex items-center gap-2 min-w-0 text-[12px]">
@@ -171,7 +172,14 @@ export function ExtensionsPanel({
                 ? ((ext.manifest.contributes as { themes?: unknown[] }).themes?.length ?? 0)
                 : 0;
               return (
-                <div key={ext.id} className="t3-card p-2 flex items-center justify-between gap-2">
+                <div
+                  key={ext.id}
+                  className="t3-card rounded-xl p-2.5 flex items-center justify-between gap-2"
+                  style={{
+                    background: "rgba(255, 255, 255, 0.03)",
+                    boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.05)",
+                  }}
+                >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <Package className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} style={{ color: "var(--accent)" }} />
@@ -185,7 +193,7 @@ export function ExtensionsPanel({
                     type="button"
                     onClick={() => onUninstall(ext.id)}
                     title="Uninstall"
-                    className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors cursor-pointer shrink-0"
+                    className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer shrink-0"
                     style={{ color: "var(--text-muted)" }}
                   >
                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -205,7 +213,14 @@ export function ExtensionsPanel({
             const isInstalled = installedIds.has(item.id);
             const isInstalling = installingId === item.id;
             return (
-              <div key={item.id} className="t3-card p-2 space-y-1">
+              <div
+                key={item.id}
+                className="t3-card rounded-xl p-2.5 space-y-1.5"
+                style={{
+                  background: "rgba(255, 255, 255, 0.03)",
+                  boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.05)",
+                }}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[12px] font-medium truncate">{item.displayName}</div>
@@ -217,9 +232,9 @@ export function ExtensionsPanel({
                     type="button"
                     disabled={isInstalled || isInstalling}
                     onClick={() => onInstallUrl(item)}
-                    className="h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-45 shrink-0"
+                    className="h-6 px-2.5 rounded-lg text-[11px] font-medium border flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-45 shrink-0"
                     style={{
-                      borderColor: isInstalled ? "var(--glass-border)" : "var(--accent-border)",
+                      borderColor: isInstalled ? "var(--line)" : "var(--accent-border)",
                       background: isInstalled ? "transparent" : "var(--surface-elevated)",
                       color: isInstalled ? "var(--text-muted)" : "var(--text-primary)",
                     }}

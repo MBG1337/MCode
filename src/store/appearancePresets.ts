@@ -9,27 +9,28 @@ export interface AppearancePreset {
 }
 
 export const DEFAULT_APPEARANCE: AppearanceConfig = {
-  presetId: "antigravity-obsidian",
-  borderRadius: 10,
-  surfaceBase: "#101116",
-  surfaceElevated: "#1b1d25",
-  textPrimary: "#f4f4f5",
-  textMuted: "#71717a",
-  accentColor: "#38bdf8",
+  presetId: "mcode-obsidian",
+  borderRadius: 14,
+  surfaceBase: "#090b10",
+  surfaceElevated: "#161b27",
+  textPrimary: "#eef1f6",
+  textMuted: "#6d778c",
+  accentColor: "#0277eb",
   density: "compact",
   uiFontSize: 13,
   editorFontSize: 13,
   animationLevel: "full",
-  windowAnimDuration: 120,
+  windowAnimDuration: 140,
   isLightTheme: false,
   liquidGlass: true,
+  glassBlur: 18,
 };
 
 export const APPEARANCE_PRESETS: AppearancePreset[] = [
   {
-    id: "antigravity-obsidian",
-    name: "Antigravity Obsidian",
-    tagline: "Crisp #101116 obsidian canvas with hairline dividers",
+    id: "mcode-obsidian",
+    name: "MCode Obsidian",
+    tagline: "Obsidian #090b10 glass canvas with MCode cobalt accents",
     config: DEFAULT_APPEARANCE,
   },
   {
@@ -184,9 +185,9 @@ export function applyAppearanceToDom(
       ? 80
       : Math.min(140, cfg.windowAnimDuration);
 
-  const sidebarHex = ui?.surfaceSidebar ?? (isLight ? "#f1f5f9" : "#0c0d10");
-  const shellHex = ui?.surfaceShell ?? (isLight ? "#e2e8f0" : "#09090b");
-  const cardSurface = ui?.surfaceCard ?? (isLight ? "#ffffff" : "#14161c");
+  const sidebarHex = ui?.surfaceSidebar ?? (isLight ? "#f1f5f9" : "rgba(13, 17, 26, 0.72)");
+  const shellHex = ui?.surfaceShell ?? (isLight ? "#e2e8f0" : "#06080d");
+  const cardSurface = ui?.surfaceCard ?? (isLight ? "#ffffff" : "rgba(16, 20, 29, 0.76)");
   const raisedHex = surfaceElevated;
 
   root.style.setProperty("--surface-shell", shellHex);
@@ -196,13 +197,16 @@ export function applyAppearanceToDom(
   root.style.setProperty("--surface-elevated", raisedHex);
 
   root.style.setProperty("--text-primary", textPrimary);
-  root.style.setProperty("--text-secondary", mixRgb(textRgb, mutedRgb, 0.55));
+  root.style.setProperty("--text-secondary", mixRgb(textRgb, mutedRgb, isLight ? 0.5 : 0.42));
   root.style.setProperty("--text-muted", textMuted);
 
   root.style.setProperty("--accent", accentColor);
   root.style.setProperty("--accent-rgb", `${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}`);
-  root.style.setProperty("--accent-soft", `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.12)`);
-  root.style.setProperty("--accent-border", `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.35)`);
+  root.style.setProperty("--accent-soft", `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.16)`);
+  root.style.setProperty(
+    "--accent-border",
+    `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, ${isLight ? 0.42 : 0.48})`
+  );
 
   root.style.setProperty("--sem-positive", isLight ? "#16a34a" : "#4cc38a");
   root.style.setProperty("--sem-negative", isLight ? "#dc2626" : "#e5484d");
@@ -213,12 +217,11 @@ export function applyAppearanceToDom(
     ui?.glassBorder ??
       (isLight
         ? "rgba(15, 23, 42, 0.14)"
-        : cfg.liquidGlass
-        ? "rgba(255, 255, 255, 0.11)"
-        : "rgba(255, 255, 255, 0.10)")
+        : "rgba(255, 255, 255, 0.09)")
   );
   root.style.setProperty("--radius-panel", `${cfg.borderRadius}px`);
   root.style.setProperty("--radius-item", `${Math.max(8, cfg.borderRadius - 4)}px`);
+  root.style.setProperty("--glass-blur", `${cfg.liquidGlass ? (cfg.glassBlur ?? 18) : 0}px`);
   root.style.setProperty("--ui-font-size", `${cfg.uiFontSize}px`);
   root.style.setProperty("--editor-font-size", `${cfg.editorFontSize}px`);
   root.style.setProperty("--anim-ms", `${animMs}ms`);

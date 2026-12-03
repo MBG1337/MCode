@@ -7,6 +7,7 @@ import {
   agentSaveGoogleKey,
   agentStartAgyOauth,
   agyListHistory,
+  agyListModels,
   agyReadHistory,
   aiCancelStream,
   aiDeleteApiKey,
@@ -21,6 +22,7 @@ import {
   listInstalledSkills,
   openExternalUrl,
   readTextFile,
+  sendWindowsNotification,
   type AgyConversationSummary,
   type InstalledSkill,
 } from "../types/tauri";
@@ -125,7 +127,10 @@ function savePrefs(prefs: SavedAiPrefs): void {
 interface AiStoreState {
   authMode: "agent" | "api";
   selectedAgent: CliAgentId;
+  agyModel: string;
+  agyModels: string[];
   agentStatuses: CliAgentStatus[];
+  sessionUsage: { requests: number; inputTokensEst: number; outputTokensEst: number };
   installingAgentId: CliAgentId | null;
   installStatusText: string | null;
   signingInAgentId: CliAgentId | null;
@@ -161,6 +166,8 @@ interface AiStoreState {
   initAiStore: () => Promise<void>;
   setAuthMode: (mode: "agent" | "api") => void;
   setSelectedAgent: (agent: CliAgentId) => void;
+  setAgyModel: (model: string) => void;
+  refreshAgyModels: () => Promise<void>;
   refreshAgentStatuses: () => Promise<void>;
   signInAgent: (agent: CliAgentId) => void;
   installAgent: (agent: CliAgentId) => void;
@@ -193,6 +200,16 @@ const initialPrefs = loadPrefs();
 export const useAiStore = create<AiStoreState>((set, get) => ({
   authMode: "agent",
   selectedAgent: "agy",
+  agyModel: "default",
+  agyModels: [
+    "default",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.8-pro",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6",
+  ],
+  sessionUsage: { requests: 0, inputTokensEst: 0, outputTokensEst: 0 },
   agentStatuses: [
     { id: "agy", label: "Antigravity", binary: "agy", installed: false, signedIn: false, installCmd: "Download from antigravity.google", loginCmd: "agy" },
     { id: "claude", label: "Claude Code", binary: "claude", installed: false, signedIn: false, installCmd: "npm install -g @anthropic-ai/claude-code", loginCmd: "claude login" },
@@ -322,10 +339,20 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
     if (get().authMode === "api" && (currentProvider === "ollama" || keyConfigured[currentProvider])) {
       void get().fetchProviderModels(currentProvider);
     }
+    void get().refreshAgyModels();
   },
 
   setAuthMode: (authMode) => set({ authMode }),
   setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
+  setAgyModel: (agyModel) => set({ agyModel }),
+  refreshAgyModels: async () => {
+    const models = await agyListModels().catch(() => get().agyModels);
+    const agyModels = models.includes("default") ? models : ["default", ...models];
+    set((s) => ({
+      agyModels,
+      agyModel: agyModels.includes(s.agyModel) ? s.agyModel : "default",
+    }));
+  },
   refreshAgentStatuses: async () => {
     const agentStatuses = await agentCheckStatuses().catch(() => get().agentStatuses);
     const { installingAgentId, signingInAgentId } = get();
@@ -669,6 +696,11 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
       }
       if (chunk.delta) {
         set((state) => ({
+          sessionUsage: {
+            ...state.sessionUsage,
+            outputTokensEst:
+              state.sessionUsage.outputTokensEst + Math.max(1, Math.ceil(chunk.delta.length / 4)),
+          },
           threads: state.threads.map((t) =>
             t.id === activeThreadId
               ? {
@@ -695,15 +727,17 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
             chunk.error ? "warning" : "success"
           );
         }
-        if (
-          generalSettings.threadNotifications !== "off" &&
-          typeof Notification !== "undefined" &&
-          Notification.permission === "granted" &&
-          document.hidden
-        ) {
-          new Notification(chunk.error ? "MCode: Agent error" : "MCode: Response ready", {
-            body: chunk.error ? chunk.error.slice(0, 100) : "Your AI thread finished.",
-          });
+        if (generalSettings.threadNotifications !== "off") {
+          const nTitle = chunk.error ? "MCode — Agent error" : "MCode — Generation complete";
+          const nBody = chunk.error ? chunk.error.slice(0, 120) : "Your AI response is ready.";
+          void sendWindowsNotification(nTitle, nBody);
+          if (
+            typeof Notification !== "undefined" &&
+            Notification.permission === "granted" &&
+            document.hidden
+          ) {
+            new Notification(nTitle, { body: nBody });
+          }
         }
       }
     };
@@ -721,8 +755,23 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
           promptToSend = `[Active Skill: ${skill.name}]\n${skill.instructions}\n\n[User Request]\n${content}`;
         }
       }
+      set((state) => ({
+        sessionUsage: {
+          ...state.sessionUsage,
+          requests: state.sessionUsage.requests + 1,
+          inputTokensEst:
+            state.sessionUsage.inputTokensEst + Math.max(1, Math.ceil(promptToSend.length / 4)),
+        },
+      }));
       try {
-        await agentRunPrompt(requestId, selectedAgent, promptToSend, projPath, handleChunk);
+        await agentRunPrompt(
+          requestId,
+          selectedAgent,
+          promptToSend,
+          projPath,
+          handleChunk,
+          selectedAgent === "agy" ? get().agyModel : undefined
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         handleChunk({ requestId, delta: "", done: true, error: msg });

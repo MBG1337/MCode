@@ -9,6 +9,7 @@ import {
   Sparkle,
   TerminalWindow,
 } from "@phosphor-icons/react";
+import { spring } from "../lib/motion";
 import { useIdeStore } from "../store/useIdeStore";
 import { MCodeLogo } from "./MCodeLogo";
 import { Card } from "./ui/card";
@@ -18,16 +19,17 @@ const containerVariants = {
   hidden: { opacity: 0 },
   visible: {
     opacity: 1,
-    transition: { staggerChildren: 0.06, delayChildren: 0.04 },
+    transition: { staggerChildren: 0.06, delayChildren: 0.02 },
   },
 };
 
 const itemVariants = {
-  hidden: { opacity: 0, y: 10 },
+  hidden: { opacity: 0, y: 14, filter: "blur(6px)" },
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] as const },
+    filter: "blur(0px)",
+    transition: spring.smooth,
   },
 };
 
@@ -100,34 +102,58 @@ export function WelcomeScreen() {
   };
 
   return (
-    <div className="h-full w-full relative overflow-y-auto flex items-center justify-center p-6 select-none">
+    <div className="h-full w-full relative overflow-y-auto flex items-center justify-center p-8 select-none">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(46% 44% at 50% 22%, rgba(var(--accent-rgb), 0.12), transparent 72%)",
+        }}
+      />
+
       <motion.div
         variants={containerVariants}
         initial="hidden"
         animate="visible"
-        className="relative z-10 w-full max-w-2xl space-y-5"
+        className="relative z-10 w-full max-w-[680px] space-y-6"
       >
-        {/* Minimalist Developer Mark & Title */}
-        <motion.div variants={itemVariants} className="text-center space-y-2">
+        <motion.div variants={itemVariants} className="text-center space-y-3">
           <div className="flex justify-center pb-1">
-            <MCodeLogo size={34} />
+            <div
+              className="w-14 h-14 rounded-2xl flex items-center justify-center border"
+              style={{
+                background: "var(--surface-card)",
+                borderColor: "var(--line)",
+                boxShadow: "var(--shadow-raised)",
+              }}
+            >
+              <MCodeLogo size={30} />
+            </div>
           </div>
           <h1
-            className="text-[22px] font-semibold tracking-tight"
+            className="font-display text-[27px] font-semibold leading-tight"
             style={{ color: "var(--text-primary)" }}
           >
             {headline}
           </h1>
-          <p className="text-[13px] max-w-md mx-auto" style={{ color: "var(--text-muted)" }}>
+          <p className="text-[13px] max-w-md mx-auto leading-6" style={{ color: "var(--text-muted)" }}>
             {activeProject
               ? `Working in ${activeProject.name} — pick a file from the sidebar or press Ctrl+P.`
               : "Open a project folder to get started."}
           </p>
         </motion.div>
 
-        {/* Primary Action Card */}
         <motion.div variants={itemVariants}>
-          <Card className="p-6 space-y-5">
+          <Card className="relative overflow-hidden p-6 sm:p-7 space-y-6">
+            <span
+              aria-hidden
+              className="absolute inset-x-6 top-0 h-px"
+              style={{
+                background:
+                  "linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, transparent), transparent)",
+              }}
+            />
             <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <Button size="lg" className="whitespace-nowrap shrink-0" onClick={() => void addProject()}>
@@ -141,7 +167,10 @@ export function WelcomeScreen() {
               </div>
 
               {githubProfile ? (
-                <div className="flex items-center gap-2 px-3 h-9 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-base)] shrink-0">
+                <div
+                  className="flex items-center gap-2 px-3 h-9 rounded-lg border shrink-0"
+                  style={{ borderColor: "var(--line)", background: "var(--hover)" }}
+                >
                   {githubProfile.avatarUrl && (
                     <img
                       src={githubProfile.avatarUrl}
@@ -154,7 +183,8 @@ export function WelcomeScreen() {
                     type="button"
                     onClick={() => void signOutGithub()}
                     title="Sign out of GitHub"
-                    className="p-1 rounded hover:bg-white/10 text-[var(--text-muted)] cursor-pointer"
+                    className="pressable p-1 rounded-md hover:bg-[var(--pressed)] cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
                   >
                     <SignOut size={14} weight="regular" />
                   </button>
@@ -179,7 +209,9 @@ export function WelcomeScreen() {
               <motion.div
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
-                className="pt-3 border-t border-[var(--glass-border)] space-y-2.5 overflow-hidden"
+                transition={spring.smooth}
+                className="pt-4 border-t space-y-2.5 overflow-hidden"
+                style={{ borderColor: "var(--line)" }}
               >
                 <div className="flex items-center justify-between gap-2 text-[12px]">
                   <span style={{ color: "var(--text-muted)" }}>
@@ -203,8 +235,12 @@ export function WelcomeScreen() {
                       if (e.key === "Enter") void handleTokenLogin();
                     }}
                     placeholder="ghp_... (GitHub Personal Access Token)"
-                    className="flex-1 h-8 px-2.5 rounded-md text-[12px] mono-font border border-[var(--glass-border)] bg-[var(--surface-base)] outline-none select-text"
-                    style={{ color: "var(--text-primary)" }}
+                    className="flex-1 h-8 px-2.5 rounded-lg text-[12px] mono-font border outline-none select-text focus:border-[var(--accent-border)]"
+                    style={{
+                      borderColor: "var(--line)",
+                      background: "var(--region-recessed)",
+                      color: "var(--text-primary)",
+                    }}
                   />
                   <Button onClick={() => void handleTokenLogin()} disabled={ghBusy || !ghToken.trim()}>
                     {ghBusy ? "Verifying…" : "Connect"}
@@ -218,21 +254,21 @@ export function WelcomeScreen() {
               </motion.div>
             )}
 
-            {/* Recent Workspaces */}
             {!activeProject && recentProjects.length > 0 && (
-              <div className="pt-3 border-t border-[var(--glass-border)] space-y-1.5">
-                <div className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+              <div className="pt-4 border-t space-y-2" style={{ borderColor: "var(--line)" }}>
+                <div className="text-[11.5px] font-medium" style={{ color: "var(--text-muted)" }}>
                   Recent workspaces
                 </div>
-                <div className="grid grid-cols-1 gap-1">
+                <div className="grid grid-cols-1 gap-0.5">
                   {recentProjects.slice(0, 4).map((rp) => (
                     <motion.button
                       key={rp.path}
                       whileHover={{ x: 2 }}
-                      whileTap={{ scale: 0.99 }}
+                      whileTap={{ scale: 0.995 }}
+                      transition={spring.snappy}
                       type="button"
                       onClick={() => void openWorkspaceFolder(rp.path)}
-                      className="w-full h-8 px-2.5 rounded-md flex items-center justify-between gap-2 text-[12px] hover:bg-white/6 cursor-pointer text-left transition-colors"
+                      className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-[12px] hover:bg-[var(--hover)] cursor-pointer text-left"
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <FolderOpen size={14} weight="duotone" className="shrink-0" style={{ color: "var(--text-muted)" }} />
@@ -254,48 +290,47 @@ export function WelcomeScreen() {
           </Card>
         </motion.div>
 
-        {/* Quick Shortcuts Row */}
         <motion.div
           variants={itemVariants}
           className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12px]"
           style={{ color: "var(--text-muted)" }}
         >
-          <motion.button
-            type="button"
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={() => setPaletteOpen(true)}
-            className="t3-card h-10 px-3 flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer whitespace-nowrap"
-          >
-            <span>Palette</span>
-            <kbd className="keycap shrink-0">Ctrl+P</kbd>
-          </motion.button>
-          <motion.button
-            type="button"
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={() => setRightAiOpen(true)}
-            className="t3-card h-10 px-3 flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer whitespace-nowrap"
-          >
-            <span className="flex items-center gap-1.5">
-              <Sparkle size={14} weight="duotone" className="shrink-0" />
-              <span>AI Panel</span>
-            </span>
-            <kbd className="keycap shrink-0">Ctrl+L</kbd>
-          </motion.button>
-          <motion.button
-            type="button"
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={() => setBottomOpen(true)}
-            className="t3-card h-10 px-3 flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer whitespace-nowrap"
-          >
-            <span className="flex items-center gap-1.5">
-              <TerminalWindow size={14} weight="duotone" className="shrink-0" />
-              <span>Terminal</span>
-            </span>
-            <kbd className="keycap shrink-0">Ctrl+`</kbd>
-          </motion.button>
+          {[
+            {
+              label: "Palette",
+              keycap: "Ctrl+P",
+              icon: <Sparkle size={14} weight="duotone" className="shrink-0" style={{ color: "var(--accent)" }} />,
+              onClick: () => setPaletteOpen(true),
+            },
+            {
+              label: "AI Panel",
+              keycap: "Ctrl+L",
+              icon: <Sparkle size={14} weight="duotone" className="shrink-0" style={{ color: "var(--accent)" }} />,
+              onClick: () => setRightAiOpen(true),
+            },
+            {
+              label: "Terminal",
+              keycap: "Ctrl+`",
+              icon: <TerminalWindow size={14} weight="duotone" className="shrink-0" />,
+              onClick: () => setBottomOpen(true),
+            },
+          ].map((item) => (
+            <motion.button
+              key={item.label}
+              type="button"
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.985 }}
+              transition={spring.snappy}
+              onClick={item.onClick}
+              className="t3-card h-11 px-3 flex items-center justify-between gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <span className="flex items-center gap-1.5">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+              <kbd className="keycap shrink-0">{item.keycap}</kbd>
+            </motion.button>
+          ))}
         </motion.div>
       </motion.div>
     </div>

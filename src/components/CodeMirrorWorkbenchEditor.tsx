@@ -1,16 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
+import {
+  copyLineDown,
+  copyLineUp,
+  deleteLine,
+  indentLess,
+  indentMore,
+  indentWithTab,
+  moveLineDown,
+  moveLineUp,
+  toggleComment,
+} from "@codemirror/commands";
+import {
+  bracketMatching,
+  foldKeymap,
+  HighlightStyle,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from "@codemirror/language";
 import { forEachDiagnostic, type Diagnostic } from "@codemirror/lint";
 import { unifiedMergeView } from "@codemirror/merge";
 import {
+  highlightSelectionMatches,
+  search,
+  searchKeymap,
+  selectNextOccurrence,
+} from "@codemirror/search";
+import {
   Compartment,
+  EditorState,
   RangeSet,
   RangeSetBuilder,
   StateEffect,
   StateField,
   type Extension,
 } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { tags as t } from "@lezer/highlight";
 import {
   Decoration,
   EditorView,
@@ -69,8 +95,19 @@ export function inferLanguageId(
   if (lower.endsWith(".jsx")) return "javascriptreact";
   if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
   if (lower.endsWith(".rs")) return "rust";
+  if (lower.endsWith(".py") || lower.endsWith(".pyw")) return "python";
+  if (lower.endsWith(".go")) return "go";
+  if (lower.endsWith(".php")) return "php";
+  if (lower.endsWith(".c") || lower.endsWith(".h")) return "cpp";
+  if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") || lower.endsWith(".hpp")) return "cpp";
+  if (lower.endsWith(".java")) return "java";
+  if (lower.endsWith(".sql")) return "sql";
+  if (lower.endsWith(".xml") || lower.endsWith(".svg")) return "xml";
+  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "yaml";
   if (lower.endsWith(".json") || lower.endsWith(".jsonc")) return "json";
-  if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
+  if (lower.endsWith(".css")) return "css";
+  if (lower.endsWith(".scss")) return "scss";
+  if (lower.endsWith(".sass")) return "sass";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
   if (lower.endsWith(".md") || lower.endsWith(".mdx")) return "markdown";
   return "plaintext";
@@ -107,16 +144,65 @@ async function loadLanguageExtension(languageId: string): Promise<Extension | nu
       loaded = m.rust();
       break;
     }
+    case "python": {
+      const m = await import("@codemirror/lang-python");
+      loaded = m.python();
+      break;
+    }
+    case "go": {
+      const m = await import("@codemirror/lang-go");
+      loaded = m.go();
+      break;
+    }
+    case "php": {
+      const m = await import("@codemirror/lang-php");
+      loaded = m.php();
+      break;
+    }
+    case "cpp": {
+      const m = await import("@codemirror/lang-cpp");
+      loaded = m.cpp();
+      break;
+    }
+    case "java": {
+      const m = await import("@codemirror/lang-java");
+      loaded = m.java();
+      break;
+    }
+    case "sql": {
+      const m = await import("@codemirror/lang-sql");
+      loaded = m.sql();
+      break;
+    }
+    case "xml": {
+      const m = await import("@codemirror/lang-xml");
+      loaded = m.xml();
+      break;
+    }
+    case "yaml": {
+      const m = await import("@codemirror/lang-yaml");
+      loaded = m.yaml();
+      break;
+    }
     case "json":
     case "jsonc": {
       const m = await import("@codemirror/lang-json");
       loaded = m.json();
       break;
     }
-    case "css":
-    case "scss": {
+    case "css": {
       const m = await import("@codemirror/lang-css");
       loaded = m.css();
+      break;
+    }
+    case "scss": {
+      const m = await import("@codemirror/lang-sass");
+      loaded = m.sass({ indented: false });
+      break;
+    }
+    case "sass": {
+      const m = await import("@codemirror/lang-sass");
+      loaded = m.sass({ indented: true });
       break;
     }
     case "html": {
@@ -126,7 +212,7 @@ async function loadLanguageExtension(languageId: string): Promise<Extension | nu
     }
     case "markdown": {
       const m = await import("@codemirror/lang-markdown");
-      loaded = m.markdown();
+      loaded = m.markdown({ base: m.markdownLanguage });
       break;
     }
     default:
@@ -356,7 +442,7 @@ function createDiagnosticAiExtension(
         wrap.className = "p-2 text-[12px] max-w-md space-y-2";
         wrap.style.background = "var(--surface-card)";
         wrap.style.color = "var(--text-primary)";
-        wrap.style.border = "1px solid var(--glass-border)";
+        wrap.style.border = "1px solid var(--line)";
         wrap.style.borderRadius = "6px";
 
         const msg = document.createElement("div");
@@ -406,30 +492,114 @@ function createDiagnosticAiExtension(
   return [inlineWidgetPlugin, errorHover, codeActionKeymap];
 }
 
-const T3_SLATE_THEME = EditorView.theme(
+const MCODE_SYNTAX_HIGHLIGHT = HighlightStyle.define([
+  { tag: [t.keyword, t.modifier, t.operatorKeyword], color: "#7db9ff" },
+  { tag: [t.controlKeyword, t.moduleKeyword], color: "#93c5fd" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "#60a5fa" },
+  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: "#67e8f9" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "#6ee7b7" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "#fbbf24" },
+  { tag: [t.propertyName, t.attributeName], color: "#c4b5fd" },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: "#647084", fontStyle: "italic" },
+  { tag: [t.operator, t.punctuation, t.bracket], color: "#94a3b8" },
+  { tag: [t.variableName, t.definition(t.variableName)], color: "#eef1f6" },
+  { tag: [t.heading, t.heading1, t.heading2, t.heading3], color: "#7db9ff", fontWeight: "700" },
+  { tag: [t.strong], color: "#f8fafc", fontWeight: "700" },
+  { tag: [t.emphasis], color: "#cbd5e1", fontStyle: "italic" },
+  { tag: [t.link, t.url], color: "#38bdf8", textDecoration: "underline" },
+  { tag: [t.monospace], color: "#6ee7b7" },
+  { tag: [t.quote], color: "#94a3b8", fontStyle: "italic" },
+  { tag: [t.invalid], color: "#f87171" },
+]);
+
+const MCODE_EDITOR_THEME = EditorView.theme(
   {
     "&": {
-      backgroundColor: "var(--surface-base)",
+      backgroundColor: "transparent",
       color: "var(--text-primary)",
     },
+    ".cm-scroller": {
+      lineHeight: "1.6",
+    },
     ".cm-content": {
-      caretColor: "var(--accent)",
-      fontFamily: '"JetBrains Mono", "Geist Mono", "Cascadia Code", Consolas, monospace',
+      caretColor: "#7db9ff",
+      fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
+      paddingTop: "10px",
+      paddingBottom: "24px",
     },
     ".cm-cursor, .cm-dropCursor": {
-      borderLeftColor: "var(--accent)",
+      borderLeftColor: "#7db9ff",
+      borderLeftWidth: "2px",
+    },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+      backgroundColor: "rgba(2, 119, 235, 0.26)",
+    },
+    ".cm-matchingBracket": {
+      backgroundColor: "rgba(125, 185, 255, 0.2)",
+      outline: "1px solid rgba(125, 185, 255, 0.45)",
+      borderRadius: "3px",
     },
     ".cm-gutters": {
-      backgroundColor: "var(--surface-base)",
+      backgroundColor: "rgba(9, 11, 16, 0.45)",
       color: "var(--text-muted)",
-      borderRight: "1px solid var(--glass-border)",
+      borderRight: "1px solid var(--line)",
+      paddingRight: "4px",
     },
     ".cm-git-gutter": {
       width: "4px",
       paddingLeft: "1px",
     },
-    ".cm-activeLine, .cm-activeLineGutter": {
-      backgroundColor: "rgba(148, 163, 184, 0.06)",
+    ".cm-activeLine": {
+      backgroundColor: "rgba(125, 185, 255, 0.055)",
+    },
+    ".cm-activeLineGutter": {
+      backgroundColor: "rgba(125, 185, 255, 0.08)",
+      color: "var(--text-secondary)",
+    },
+    ".cm-tooltip": {
+      backgroundColor: "rgba(14, 18, 28, 0.9)",
+      backdropFilter: "blur(var(--glass-blur))",
+      border: "1px solid var(--line)",
+      borderRadius: "10px",
+    },
+    ".cm-panels": {
+      backgroundColor: "rgba(12, 16, 26, 0.92)",
+      backdropFilter: "blur(var(--glass-blur))",
+      color: "var(--text-primary)",
+      borderBottom: "1px solid var(--line)",
+    },
+    ".cm-panel.cm-search": {
+      padding: "6px 10px",
+      display: "flex",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: "6px",
+      fontSize: "12px",
+    },
+    ".cm-panel.cm-search input, .cm-panel.cm-search button": {
+      fontSize: "12px",
+      borderRadius: "6px",
+      border: "1px solid var(--line)",
+      backgroundColor: "rgba(255, 255, 255, 0.06)",
+      color: "var(--text-primary)",
+      padding: "3px 8px",
+      outline: "none",
+    },
+    ".cm-panel.cm-search button:hover": {
+      backgroundColor: "rgba(255, 255, 255, 0.12)",
+    },
+    ".cm-selectionMatch": {
+      backgroundColor: "rgba(125, 185, 255, 0.18)",
+      borderRadius: "2px",
+    },
+    ".cm-searchMatch": {
+      backgroundColor: "rgba(251, 191, 36, 0.28)",
+      outline: "1px solid rgba(251, 191, 36, 0.55)",
+      borderRadius: "2px",
+    },
+    ".cm-searchMatch.cm-searchMatch-selected": {
+      backgroundColor: "rgba(2, 119, 235, 0.42)",
+      outline: "1px solid #7db9ff",
     },
   },
   { dark: true }
@@ -445,8 +615,11 @@ export function CodeMirrorWorkbenchEditor({
   languageByExt,
 }: CodeMirrorWorkbenchEditorProps) {
   const content = useIdeStore((s) => s.drafts[filePath] ?? "");
+  const wordWrap = useIdeStore((s) => s.wordWrap);
+  const tabSize = useIdeStore((s) => s.tabSize);
   const updateDraft = useIdeStore((s) => s.updateDraft);
   const saveFile = useIdeStore((s) => s.saveFile);
+  const setCursorPos = useIdeStore((s) => s.setCursorPos);
   const pendingAiMerge = useIdeStore((s) =>
     s.pendingAiMerge?.filePath === filePath ? s.pendingAiMerge : null
   );
@@ -455,6 +628,8 @@ export function CodeMirrorWorkbenchEditor({
   const viewRef = useRef<EditorView | null>(null);
   const langCompartment = useMemo(() => new Compartment(), []);
   const mergeCompartment = useMemo(() => new Compartment(), []);
+  const wrapCompartment = useMemo(() => new Compartment(), []);
+  const tabCompartment = useMemo(() => new Compartment(), []);
   const blameTimerRef = useRef<number | null>(null);
   const [codeAction, setCodeAction] = useState<CodeActionMenuState | null>(null);
 
@@ -539,6 +714,25 @@ export function CodeMirrorWorkbenchEditor({
   }, [languageId, langCompartment]);
 
   useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: wrapCompartment.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+    });
+  }, [wordWrap, wrapCompartment]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: tabCompartment.reconfigure([
+        EditorState.tabSize.of(tabSize),
+        indentUnit.of(" ".repeat(tabSize)),
+      ]),
+    });
+  }, [tabSize, tabCompartment]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       refreshGitMarkers();
     }, 120);
@@ -563,6 +757,19 @@ export function CodeMirrorWorkbenchEditor({
     const pluginExts = buildPluginEditorExtensions(filePath, languageId, snippets, ecoMode);
     const diagAiExts = createDiagnosticAiExtension(handleAskAiForLine, setCodeAction);
     const cursorListener = EditorView.updateListener.of((update) => {
+      if (update.selectionSet || update.docChanged) {
+        const main = update.state.selection.main;
+        const lineObj = update.state.doc.lineAt(main.head);
+        const selected = update.state.selection.ranges.reduce(
+          (acc, r) => acc + Math.abs(r.to - r.from),
+          0
+        );
+        setCursorPos({
+          line: lineObj.number,
+          col: main.head - lineObj.from + 1,
+          selected,
+        });
+      }
       if (ecoMode || !update.selectionSet) return;
       const lineNum = update.state.doc.lineAt(update.state.selection.main.head).number;
       if (blameTimerRef.current !== null) window.clearTimeout(blameTimerRef.current);
@@ -577,15 +784,41 @@ export function CodeMirrorWorkbenchEditor({
       }, 280);
     });
 
+    const vscodeKeymap = keymap.of([
+      { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
+      { key: "Alt-ArrowUp", run: moveLineUp, preventDefault: true },
+      { key: "Alt-ArrowDown", run: moveLineDown, preventDefault: true },
+      { key: "Shift-Alt-ArrowUp", run: copyLineUp, preventDefault: true },
+      { key: "Shift-Alt-ArrowDown", run: copyLineDown, preventDefault: true },
+      { key: "Mod-/", run: toggleComment, preventDefault: true },
+      { key: "Mod-Shift-k", run: deleteLine, preventDefault: true },
+      { key: "Mod-]", run: indentMore, preventDefault: true },
+      { key: "Mod-[", run: indentLess, preventDefault: true },
+      indentWithTab,
+      ...searchKeymap,
+      ...foldKeymap,
+    ]);
+
     const themeExt = activeVsCodeTheme
       ? [activeVsCodeTheme.extension]
       : isLightTheme
       ? []
-      : [oneDark, T3_SLATE_THEME];
+      : [syntaxHighlighting(MCODE_SYNTAX_HIGHLIGHT), MCODE_EDITOR_THEME];
 
     return [
+      EditorState.allowMultipleSelections.of(true),
       langCompartment.of(initialLang),
       mergeCompartment.of([]),
+      wrapCompartment.of(wordWrap ? EditorView.lineWrapping : []),
+      tabCompartment.of([
+        EditorState.tabSize.of(tabSize),
+        indentUnit.of(" ".repeat(tabSize)),
+      ]),
+      bracketMatching(),
+      indentOnInput(),
+      search({ top: true }),
+      highlightSelectionMatches(),
+      vscodeKeymap,
       gitDiffGutter,
       blameField,
       cursorListener,
@@ -602,7 +835,10 @@ export function CodeMirrorWorkbenchEditor({
     isLightTheme,
     langCompartment,
     mergeCompartment,
+    wrapCompartment,
+    tabCompartment,
     handleAskAiForLine,
+    setCursorPos,
   ]);
 
   return (
@@ -622,7 +858,7 @@ export function CodeMirrorWorkbenchEditor({
         <div
           className="h-8 px-3 border-b flex items-center justify-between gap-2 text-[12px] shrink-0"
           style={{
-            borderColor: "var(--glass-border)",
+            borderColor: "var(--line)",
             background: "var(--surface-elevated)",
           }}
         >
@@ -658,8 +894,8 @@ export function CodeMirrorWorkbenchEditor({
                 }
                 setPendingAiMerge(null);
               }}
-              className="h-6 px-2.5 rounded flex items-center gap-1 text-[11px] border hover:bg-white/8 cursor-pointer"
-              style={{ borderColor: "var(--glass-border)", color: "var(--text-muted)" }}
+              className="h-6 px-2.5 rounded flex items-center gap-1 text-[11px] border hover:bg-[var(--hover)] cursor-pointer"
+              style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
             >
               <X className="w-3 h-3" strokeWidth={1.5} />
               <span>Discard</span>
@@ -708,13 +944,13 @@ export function CodeMirrorWorkbenchEditor({
             left: Math.min(codeAction.x, window.innerWidth - 260),
             top: Math.min(codeAction.y, window.innerHeight - 90),
             background: "var(--surface-card)",
-            borderColor: "var(--glass-border)",
+            borderColor: "var(--line)",
           }}
         >
           <button
             type="button"
             onClick={() => handleAskAiForLine(codeAction.line, codeAction.message)}
-            className="w-full h-7 px-2 rounded flex items-center gap-2 text-[12px] hover:bg-white/6 transition-colors cursor-pointer text-left"
+            className="w-full h-7 px-2 rounded flex items-center gap-2 text-[12px] hover:bg-[var(--hover)] transition-colors cursor-pointer text-left"
             style={{ color: "var(--accent)" }}
           >
             <Wand2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
@@ -841,9 +1077,9 @@ function EditorMinimap({
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
       }}
-      className="hidden sm:block w-20 shrink-0 h-full border-l relative overflow-hidden cursor-pointer select-none hover:bg-white/[0.02] transition-colors"
+      className="hidden sm:block w-20 shrink-0 h-full border-l relative overflow-hidden cursor-pointer select-none hover:bg-[var(--hover)] transition-colors"
       style={{
-        borderColor: "var(--glass-border)",
+        borderColor: "var(--line)",
         background: "var(--surface-sidebar)",
       }}
       title="Code Minimap (click or drag to scroll)"

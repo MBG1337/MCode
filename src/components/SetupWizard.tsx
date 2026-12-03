@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Bot, Check, Cpu, Download, Layers, LogIn, Radio, RefreshCw, X } from "lucide-react";
+import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
 import { useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
@@ -60,22 +61,22 @@ export function SetupWizard() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[3px]"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 10 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-        className="t3-surface w-full max-w-2xl overflow-hidden flex flex-col"
+        initial={{ opacity: 0, scale: 0.965, y: 12, filter: "blur(8px)" }}
+        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+        exit={{ opacity: 0, scale: 0.97, y: 8, filter: "blur(6px)" }}
+        transition={spring.gentle}
+        className="mcode-glass-palette w-full max-w-2xl overflow-hidden flex flex-col"
       >
         {/* Header */}
         <div
           className="px-5 py-4 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--glass-border)" }}
+          style={{ borderColor: "var(--line)" }}
         >
           <div>
-            <h2 className="text-[15px] font-medium">Welcome to MCode</h2>
+            <h2 className="text-[15px] font-semibold">Welcome to MCode</h2>
             <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
               Set up your workspace preferences.
             </p>
@@ -84,7 +85,7 @@ export function SetupWizard() {
             type="button"
             onClick={completeSetup}
             title="Skip setup"
-            className="w-8 h-8 rounded-md flex items-center justify-center hover:bg-white/8 cursor-pointer"
+            className="w-8 h-8 rounded-md flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" strokeWidth={1.5} />
@@ -94,17 +95,21 @@ export function SetupWizard() {
         {/* Stepper */}
         <div
           className="px-5 py-2.5 border-b flex items-center gap-2 text-[12px]"
-          style={{ borderColor: "var(--glass-border)", background: "var(--surface-sidebar)" }}
+          style={{ borderColor: "var(--line)", background: "var(--region-recessed)" }}
         >
           {steps.map((label, idx) => (
             <button
               key={label}
               type="button"
               onClick={() => setStep(idx)}
-              className="h-7 px-3 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="pressable h-7 px-3 rounded-lg flex items-center gap-1.5 cursor-pointer hover:bg-[var(--hover)]"
               style={{
-                background: step === idx ? "var(--surface-elevated)" : "transparent",
-                color: step === idx ? "var(--text-primary)" : "var(--text-muted)",
+                background: step === idx ? "var(--accent-soft)" : "transparent",
+                color: step === idx ? "var(--accent)" : "var(--text-muted)",
+                boxShadow:
+                  step === idx
+                    ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent)"
+                    : "none",
               }}
             >
               <span className="mono-font text-[11px]">{idx + 1}.</span>
@@ -130,14 +135,14 @@ export function SetupWizard() {
                   onClick={() => void setLowEndMode(false)}
                   className="t3-card p-4 text-left space-y-2 cursor-pointer"
                   style={{
-                    borderColor: !ecoMode ? "var(--accent-border)" : "var(--glass-border)",
+                    borderColor: !ecoMode ? "var(--accent-border)" : "var(--line)",
                     background: !ecoMode ? "var(--surface-elevated)" : "var(--surface-base)",
                   }}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] font-medium flex items-center gap-2">
                       <Layers className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--accent)" }} />
-                      <span>Liquid Glass</span>
+                      <span>Glassmorphism</span>
                     </span>
                     {!ecoMode && <Check className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--accent)" }} />}
                   </div>
@@ -151,14 +156,14 @@ export function SetupWizard() {
                   onClick={() => void setLowEndMode(true)}
                   className="t3-card p-4 text-left space-y-2 cursor-pointer"
                   style={{
-                    borderColor: ecoMode ? "var(--accent-border)" : "var(--glass-border)",
+                    borderColor: ecoMode ? "var(--accent-border)" : "var(--line)",
                     background: ecoMode ? "var(--surface-elevated)" : "var(--surface-base)",
                   }}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] font-medium flex items-center gap-2">
                       <Cpu className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--sem-positive)" }} />
-                      <span>Low-End Mode</span>
+                      <span>Power Saving Mode</span>
                     </span>
                     {ecoMode && <Check className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--sem-positive)" }} />}
                   </div>
@@ -194,7 +199,7 @@ export function SetupWizard() {
               {vscData && (
                 <div
                   className="p-3 rounded-md border space-y-2 text-[12px]"
-                  style={{ borderColor: "var(--glass-border)", background: "var(--surface-base)" }}
+                  style={{ borderColor: "var(--line)", background: "var(--surface-base)" }}
                 >
                   {vscData.found ? (
                     <>
@@ -237,8 +242,8 @@ export function SetupWizard() {
                 <button
                   type="button"
                   onClick={() => void refreshAgentStatuses()}
-                  className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1.5 hover:bg-white/6 cursor-pointer"
-                  style={{ borderColor: "var(--glass-border)" }}
+                  className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1.5 hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ borderColor: "var(--line)" }}
                 >
                   <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
                   <span>Refresh</span>
@@ -272,8 +277,8 @@ export function SetupWizard() {
                       <button
                         type="button"
                         onClick={() => installAgent(agent.id)}
-                        className="h-7 px-2.5 rounded-md text-[11px] border hover:bg-white/6 cursor-pointer shrink-0"
-                        style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                        className="h-7 px-2.5 rounded-md text-[11px] border hover:bg-[var(--hover)] cursor-pointer shrink-0"
+                        style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                       >
                         Install
                       </button>
@@ -359,7 +364,7 @@ export function SetupWizard() {
         {/* Footer */}
         <div
           className="px-5 py-3 border-t flex items-center justify-between"
-          style={{ borderColor: "var(--glass-border)", background: "var(--surface-sidebar)" }}
+          style={{ borderColor: "var(--line)", background: "var(--region-recessed)" }}
         >
           <button
             type="button"
@@ -374,8 +379,8 @@ export function SetupWizard() {
               <button
                 type="button"
                 onClick={() => setStep((s) => s - 1)}
-                className="h-8 px-3 rounded-md text-[12px] border hover:bg-white/6 cursor-pointer"
-                style={{ borderColor: "var(--glass-border)" }}
+                className="h-8 px-3 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
+                style={{ borderColor: "var(--line)" }}
               >
                 Back
               </button>

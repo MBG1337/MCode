@@ -442,7 +442,7 @@ function compileVsCodeTheme(
       ".cm-gutters": {
         backgroundColor: normalizeColor(colors["editorGutter.background"]) ?? "transparent",
         color: lineNumber,
-        borderRight: "1px solid var(--glass-border)",
+        borderRight: "1px solid var(--line)",
       },
       ".cm-activeLineGutter": {
         backgroundColor: lineHighlight,
@@ -652,7 +652,7 @@ export function buildPluginEditorExtensions(
         dom.className = "p-2 text-[12px] mono-font max-w-md whitespace-pre-wrap";
         dom.style.background = "var(--surface-card)";
         dom.style.color = "var(--text-primary)";
-        dom.style.border = "1px solid var(--glass-border)";
+        dom.style.border = "1px solid var(--line)";
         dom.style.borderRadius = "6px";
         dom.textContent = contents.join("\n\n");
         return { dom };

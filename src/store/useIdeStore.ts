@@ -68,7 +68,7 @@ import {
 import { DEFAULT_APPEARANCE, applyAppearanceToDom } from "./appearancePresets";
 import { getRegisteredEditorView } from "../lib/aiContext";
 
-const APPEARANCE_STORAGE_KEY = "mcode.appearance.v7";
+const APPEARANCE_STORAGE_KEY = "mcode.appearance.v8";
 const RPC_STORAGE_KEY = "mcode.discordRpc.v2";
 const PLUGIN_THEME_STORAGE_KEY = "mcode.pluginTheme.v1";
 const ECO_STORAGE_KEY = "mcode.ecoMode.v1";
@@ -121,6 +121,28 @@ function insertChildrenIntoTree(
   });
 }
 
+function mergeExpandedChildren(
+  freshNodes: FileNode[],
+  prevNodes: FileNode[],
+  expandedDirs: Record<string, boolean>
+): FileNode[] {
+  const prevByPath = new Map(prevNodes.map((n) => [n.path, n]));
+  return freshNodes.map((node) => {
+    if (!node.isDir) return node;
+    const prev = prevByPath.get(node.path);
+    if (expandedDirs[node.path] && prev?.children && prev.children.length > 0) {
+      return {
+        ...node,
+        children:
+          node.children && node.children.length > 0
+            ? mergeExpandedChildren(node.children, prev.children, expandedDirs)
+            : prev.children,
+      };
+    }
+    return node;
+  });
+}
+
 let statsDebounceTimer: number | null = null;
 let searchRunId = 0;
 
@@ -158,10 +180,14 @@ interface IdeState {
   drafts: Record<string, string>;
   activeCenterTarget: string | null;
   activeFileStats: ActiveFileStats;
+  cursorPos: { line: number; col: number; selected: number };
+  wordWrap: boolean;
+  tabSize: 2 | 4;
 
   diffTabOpen: boolean;
   previewTabOpen: boolean;
   splitPreview: boolean;
+  detectedPreviewUrl: string | null;
 
   leftBarOpen: boolean;
   leftBarTab: LeftSidebarTab;
@@ -213,7 +239,7 @@ interface IdeState {
   initWorkspace: (cwd: string) => Promise<void>;
   openWorkspaceFolder: (folder: string) => Promise<void>;
   refreshWorkspace: (projectPath?: string) => Promise<void>;
-  syncOpenTabsFromDisk: () => Promise<void>;
+  syncOpenTabsFromDisk: (skipWorkspaceRefresh?: boolean) => Promise<void>;
   toggleTreeDir: (dirPath: string) => Promise<void>;
 
   runWorkspaceSearch: (query: string, caseSensitive: boolean) => Promise<void>;
@@ -221,8 +247,16 @@ interface IdeState {
   openFile: (path: string, name?: string) => Promise<void>;
   updateDraft: (path: string, content: string) => void;
   saveFile: (path: string) => Promise<void>;
+  saveAllFiles: () => Promise<void>;
   createFile: (relName: string) => Promise<void>;
   closeFileTab: (path: string) => void;
+  closeAllTabs: () => void;
+  closeOtherTabs: (keepPath: string) => void;
+
+  setCursorPos: (pos: { line: number; col: number; selected: number }) => void;
+  toggleWordWrap: () => void;
+  toggleTabSize: () => void;
+  setDetectedPreviewUrl: (url: string | null) => void;
 
   setActiveCenterTarget: (target: string | null) => void;
   openDiffInCenter: () => void;
@@ -297,6 +331,36 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
 const initialAppearance = loadJson(APPEARANCE_STORAGE_KEY, DEFAULT_APPEARANCE);
 applyAppearanceToDom(initialAppearance);
 
+function computeFastStats(text: string, knownBytes?: number): ActiveFileStats {
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) lines++;
+  }
+  const words =
+    text.length > 120_000
+      ? Math.round(text.length / 6)
+      : text.trim()
+      ? text.trim().split(/\s+/).length
+      : 0;
+  return {
+    lines,
+    words,
+    bytes: knownBytes ?? text.length,
+  };
+}
+
+export function isHtmlPreviewFile(nameOrPath?: string | null): boolean {
+  if (!nameOrPath) return false;
+  const lower = nameOrPath.toLowerCase();
+  return lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg");
+}
+
+export function is3dModelFile(nameOrPath?: string | null): boolean {
+  if (!nameOrPath) return false;
+  const lower = nameOrPath.toLowerCase();
+  return lower.endsWith(".glb") || lower.endsWith(".gltf");
+}
+
 export const useIdeStore = create<IdeState>((set, get) => ({
   appearance: initialAppearance,
   appearanceOpen: false,
@@ -351,10 +415,14 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   drafts: {},
   activeCenterTarget: null,
   activeFileStats: { lines: 0, words: 0, bytes: 0 },
+  cursorPos: { line: 1, col: 1, selected: 0 },
+  wordWrap: false,
+  tabSize: 2,
 
   diffTabOpen: false,
   previewTabOpen: false,
   splitPreview: false,
+  detectedPreviewUrl: null,
 
   leftBarOpen: false,
   leftBarTab: "explorer",
@@ -529,10 +597,32 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     await registerWorkspaceRoot(targetPath).catch(() => {});
     void watchWorkspace(targetPath).catch(() => {});
 
-    // Show root file tree immediately without waiting on Git or full-repo indexing
     const treePromise = listDirTree(targetPath, 0)
-      .then((tree) => {
-        set({ fileTree: tree });
+      .then(async (tree) => {
+        const cur = get();
+        const merged = mergeExpandedChildren(tree, cur.fileTree, cur.expandedDirs);
+        set({ fileTree: merged });
+        const openDirs = Object.entries(cur.expandedDirs)
+          .filter(([, isOpen]) => isOpen)
+          .map(([dirPath]) => dirPath)
+          .slice(0, 24);
+        if (openDirs.length > 0) {
+          const updates = await Promise.all(
+            openDirs.map(async (dirPath) => ({
+              dirPath,
+              children: await listDirChildren(dirPath).catch(() => null),
+            }))
+          );
+          set((state) => {
+            let nextTree = state.fileTree;
+            for (const u of updates) {
+              if (u.children && state.expandedDirs[u.dirPath]) {
+                nextTree = insertChildrenIntoTree(nextTree, u.dirPath, u.children);
+              }
+            }
+            return { fileTree: nextTree };
+          });
+        }
       })
       .catch(() => {});
 
@@ -567,8 +657,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     await Promise.all([treePromise, gitPromise, historyPromise, tasksPromise, indexPromise]);
   },
 
-  syncOpenTabsFromDisk: async () => {
-    const cleanTabs = get().openTabs.filter((t) => !t.isDirty);
+  syncOpenTabsFromDisk: async (skipWorkspaceRefresh = false) => {
+    const cleanTabs = get().openTabs.filter((t) => !t.isDirty && !is3dModelFile(t.name));
     if (cleanTabs.length > 0) {
       const updates = await Promise.all(
         cleanTabs.map(async (tab) => {
@@ -587,23 +677,51 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       if (changed.length > 0) {
         set((state) => {
           const nextDrafts = { ...state.drafts };
+          let nextStats = state.activeFileStats;
           const nextTabs = state.openTabs.map((t) => {
             const hit = changed.find((c) => c.path === t.path);
             if (!hit) return t;
             nextDrafts[t.path] = hit.content;
+            if (state.activeCenterTarget === t.path) {
+              nextStats = computeFastStats(hit.content, hit.bytes);
+            }
             const view = getRegisteredEditorView(t.path);
-            if (view && view.state.doc.toString() !== hit.content) {
-              view.dispatch({
-                changes: { from: 0, to: view.state.doc.length, insert: hit.content },
-              });
+            if (view) {
+              const oldText = view.state.doc.toString();
+              if (oldText !== hit.content) {
+                let prefix = 0;
+                const minLen = Math.min(oldText.length, hit.content.length);
+                while (prefix < minLen && oldText.charCodeAt(prefix) === hit.content.charCodeAt(prefix)) {
+                  prefix++;
+                }
+                let oldSuffix = oldText.length;
+                let newSuffix = hit.content.length;
+                while (
+                  oldSuffix > prefix &&
+                  newSuffix > prefix &&
+                  oldText.charCodeAt(oldSuffix - 1) === hit.content.charCodeAt(newSuffix - 1)
+                ) {
+                  oldSuffix--;
+                  newSuffix--;
+                }
+                view.dispatch({
+                  changes: {
+                    from: prefix,
+                    to: oldSuffix,
+                    insert: hit.content.slice(prefix, newSuffix),
+                  },
+                });
+              }
             }
             return { ...t, savedContent: hit.content, bytes: hit.bytes };
           });
-          return { openTabs: nextTabs, drafts: nextDrafts };
+          return { openTabs: nextTabs, drafts: nextDrafts, activeFileStats: nextStats };
         });
       }
     }
-    await get().refreshWorkspace();
+    if (!skipWorkspaceRefresh) {
+      await get().refreshWorkspace();
+    }
   },
 
   toggleTreeDir: async (dirPath) => {
@@ -652,23 +770,6 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   openFile: async (path, name) => {
     const s = get();
     const existing = s.openTabs.find((t) => t.path === path);
-    const computeFastStats = (text: string, knownBytes?: number) => {
-      let lines = 1;
-      for (let i = 0; i < text.length; i++) {
-        if (text.charCodeAt(i) === 10) lines++;
-      }
-      const words =
-        text.length > 120_000
-          ? Math.round(text.length / 6)
-          : text.trim()
-          ? text.trim().split(/\s+/).length
-          : 0;
-      return {
-        lines,
-        words,
-        bytes: knownBytes ?? text.length,
-      };
-    };
 
     if (existing) {
       const text = s.drafts[path] ?? existing.savedContent;
@@ -679,8 +780,26 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       return;
     }
 
-    const res = await readTextFile(path);
     const fileName = name ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+    if (is3dModelFile(fileName)) {
+      set((state) => ({
+        openTabs: [
+          ...state.openTabs,
+          {
+            path,
+            name: fileName,
+            savedContent: "",
+            isDirty: false,
+            bytes: 0,
+          },
+        ],
+        activeCenterTarget: path,
+        activeFileStats: { lines: 0, words: 0, bytes: 0 },
+      }));
+      return;
+    }
+
+    const res = await readTextFile(path);
     set((state) => ({
       openTabs: [
         ...state.openTabs,
@@ -819,6 +938,38 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   toggleSplitPreview: () => set((state) => ({ splitPreview: !state.splitPreview })),
   clearSelectedCommit: () => set({ selectedCommit: null }),
+  setCursorPos: (pos) => set({ cursorPos: pos }),
+  toggleWordWrap: () => set((state) => ({ wordWrap: !state.wordWrap })),
+  toggleTabSize: () => set((state) => ({ tabSize: state.tabSize === 2 ? 4 : 2 })),
+  setDetectedPreviewUrl: (url) => set({ detectedPreviewUrl: url }),
+  saveAllFiles: async () => {
+    const dirtyTabs = get().openTabs.filter((t) => t.isDirty);
+    for (const tab of dirtyTabs) {
+      await get().saveFile(tab.path);
+    }
+  },
+  closeAllTabs: () =>
+    set({
+      openTabs: [],
+      drafts: {},
+      activeCenterTarget: null,
+      diffTabOpen: false,
+      previewTabOpen: false,
+      splitPreview: false,
+      activeFileStats: { lines: 0, words: 0, bytes: 0 },
+    }),
+  closeOtherTabs: (keepPath) =>
+    set((state) => {
+      const keep = state.openTabs.find((t) => t.path === keepPath);
+      if (!keep) return {};
+      const nextDrafts: Record<string, string> = {};
+      if (state.drafts[keepPath] !== undefined) nextDrafts[keepPath] = state.drafts[keepPath];
+      return {
+        openTabs: [keep],
+        drafts: nextDrafts,
+        activeCenterTarget: keepPath,
+      };
+    }),
 
   selectProject: (id) => {
     set({ activeProjectId: id, selectedCommit: null, expandedDirs: {} });

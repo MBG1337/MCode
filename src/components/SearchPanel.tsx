@@ -36,12 +36,12 @@ export function SearchPanel() {
           submitSearch(input, matchCase);
         }}
         className="p-2 border-b space-y-2 shrink-0"
-        style={{ borderColor: "var(--glass-border)" }}
+        style={{ borderColor: "var(--line)" }}
       >
         <div
           className="h-8 flex items-center gap-1.5 px-2 rounded-md border"
           style={{
-            borderColor: "var(--glass-border)",
+            borderColor: "var(--line)",
             background: "var(--surface-base)",
           }}
         >
@@ -116,7 +116,7 @@ export function SearchPanel() {
                     height: `${vRow.size}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
-                  className="px-2 py-1.5 rounded-md text-left hover:bg-white/5 transition-colors cursor-pointer flex flex-col justify-center"
+                  className="px-2 py-1.5 rounded-md text-left hover:bg-[var(--hover)] transition-colors cursor-pointer flex flex-col justify-center"
                 >
                   <div className="flex items-center justify-between gap-2 text-[12px] min-w-0">
                     <span className="flex items-center gap-1.5 truncate" style={{ color: "var(--text-primary)" }}>

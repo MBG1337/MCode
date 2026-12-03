@@ -39,7 +39,7 @@ export function DiffPane({
       {selectedCommit ? (
         <div
           className="p-3 border-b space-y-2 shrink-0"
-          style={{ borderColor: "var(--glass-border)" }}
+          style={{ borderColor: "var(--line)" }}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -49,8 +49,8 @@ export function DiffPane({
             <button
               type="button"
               onClick={onClearCommit}
-              className="h-7 px-2 rounded-md border text-[12px] flex items-center gap-1 hover:bg-white/6 transition-colors cursor-pointer shrink-0"
-              style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+              className="h-7 px-2 rounded-md border text-[12px] flex items-center gap-1 hover:bg-[var(--hover)] transition-colors cursor-pointer shrink-0"
+              style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
               <span>Working tree</span>
@@ -68,7 +68,7 @@ export function DiffPane({
                 <span
                   key={`${f.status}-${f.path}`}
                   className="px-2 py-0.5 rounded border text-[11px] mono-font"
-                  style={{ borderColor: "var(--glass-border)", color: "var(--text-secondary)" }}
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                 >
                   {f.status} {f.path}
                 </span>
@@ -79,7 +79,7 @@ export function DiffPane({
       ) : (
         <div
           className="p-3 border-b space-y-2 shrink-0"
-          style={{ borderColor: "var(--glass-border)" }}
+          style={{ borderColor: "var(--line)" }}
         >
           <div className="flex items-center justify-between text-[13px]">
             <div className="flex items-center gap-2 font-medium">
@@ -94,7 +94,7 @@ export function DiffPane({
             <button
               type="button"
               onClick={onRefreshGit}
-              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/8 transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--hover)] transition-colors cursor-pointer"
               title="Refresh Git status"
               style={{ color: "var(--text-muted)" }}
             >
@@ -108,7 +108,7 @@ export function DiffPane({
               onClick={() => setSelectedFile(undefined)}
               className="h-7 px-2 rounded-md text-[12px] border transition-colors cursor-pointer"
               style={{
-                borderColor: !selectedFile ? "var(--accent-border)" : "var(--glass-border)",
+                borderColor: !selectedFile ? "var(--accent-border)" : "var(--line)",
                 background: !selectedFile ? "var(--surface-elevated)" : "transparent",
                 color: !selectedFile ? "var(--text-primary)" : "var(--text-muted)",
               }}
@@ -124,7 +124,7 @@ export function DiffPane({
                   onClick={() => setSelectedFile(f.path)}
                   className="h-7 flex items-center gap-2 px-2 rounded-md text-[12px] border transition-colors cursor-pointer max-w-full"
                   style={{
-                    borderColor: active ? "var(--accent-border)" : "var(--glass-border)",
+                    borderColor: active ? "var(--accent-border)" : "var(--line)",
                     background: active ? "var(--surface-elevated)" : "transparent",
                     color: active ? "var(--text-primary)" : "var(--text-muted)",
                   }}

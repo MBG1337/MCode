@@ -140,7 +140,7 @@ export function GitHistoryGraph({
             key={commit.hash}
             type="button"
             onClick={() => onSelectCommit(commit.hash)}
-            className="w-full flex items-center gap-2 pr-2 text-left rounded-md transition-colors cursor-pointer hover:bg-white/5"
+            className="w-full flex items-center gap-2 pr-2 text-left rounded-md transition-colors cursor-pointer hover:bg-[var(--hover)]"
             style={{
               height: rowHeight,
               background: active ? "var(--surface-elevated)" : "transparent",
@@ -224,7 +224,7 @@ export function GitHistoryGraph({
                     style={{
                       borderColor: refName.includes("HEAD")
                         ? "var(--accent-border)"
-                        : "var(--glass-border)",
+                        : "var(--line)",
                       color: refName.includes("HEAD") ? "var(--accent)" : "var(--text-muted)",
                     }}
                   >

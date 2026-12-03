@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AtSign, FileCode2, Hash, Search, Terminal } from "lucide-react";
 import { getRegisteredEditorView } from "../lib/aiContext";
+import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
 import { useIdeStore } from "../store/useIdeStore";
 import {
@@ -38,6 +40,7 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
 
   const pluginCommands = useIdeStore((s) => s.pluginRegistry.commands);
   const pluginThemes = useIdeStore((s) => s.pluginRegistry.themes);
+  const appearance = useIdeStore((s) => s.appearance);
   const ecoMode = useIdeStore((s) => s.ecoMode);
   const rpcEnabled = useIdeStore((s) => s.rpcConfig.enabled);
   const rpcConfig = useIdeStore((s) => s.rpcConfig);
@@ -60,6 +63,10 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
   const setActivePluginThemeId = useIdeStore((s) => s.setActivePluginThemeId);
   const setRpcConfig = useIdeStore((s) => s.setRpcConfig);
   const toggleEcoMode = useIdeStore((s) => s.toggleEcoMode);
+  const toggleWordWrap = useIdeStore((s) => s.toggleWordWrap);
+  const toggleTabSize = useIdeStore((s) => s.toggleTabSize);
+  const saveAllFiles = useIdeStore((s) => s.saveAllFiles);
+  const closeAllTabs = useIdeStore((s) => s.closeAllTabs);
   const runEslintScan = useIdeStore((s) => s.runEslintScan);
 
   const [query, setQuery] = useState("");
@@ -143,7 +150,20 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
       { id: "open-git", label: "Open Git History & Graph", group: "Git", kind: "command", action: () => { setLeftBarOpen(true); setLeftBarTab("git"); } },
       { id: "toggle-ai", label: "Toggle Right AI Panel (Ctrl+L)", group: "Layout", kind: "command", action: () => setRightAiOpen(!rightAiOpen) },
       { id: "toggle-term", label: "Toggle Terminal Panel (Ctrl+`)", group: "Layout", kind: "command", action: () => setBottomOpen(!bottomOpen) },
-      { id: "toggle-eco", label: ecoMode ? "Disable Eco Mode (Enable LSP)" : "Enable Eco Mode (Low-RAM/GPU)", group: "Performance", kind: "command", action: () => void toggleEcoMode() },
+      {
+        id: "toggle-eco",
+        label: ecoMode ? "Power Saving Mode: Turn Off" : "Power Saving Mode: Turn On",
+        group: "Performance",
+        kind: "command",
+        action: () => void toggleEcoMode(),
+      },
+      {
+        id: "toggle-glass",
+        label: appearance.liquidGlass ? "Appearance: Disable Glassmorphism" : "Appearance: Enable Glassmorphism",
+        group: "Themes",
+        kind: "command",
+        action: () => setAppearance({ ...appearance, liquidGlass: !appearance.liquidGlass }),
+      },
       { id: "open-diff", label: "Open Git Diff in Editor", group: "View", kind: "command", action: openDiffInCenter },
       { id: "open-preview", label: "Open Live App Preview", group: "View", kind: "command", action: openPreviewInCenter },
       { id: "split-preview", label: "Toggle Split Preview Right", group: "View", kind: "command", action: toggleSplitPreview },
@@ -158,6 +178,10 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
         action: () => setRpcConfig({ ...rpcConfig, enabled: !rpcEnabled }),
       },
       { id: "run-eslint", label: "Run ESLint Diagnostics", group: "Tools", kind: "command", action: () => void runEslintScan() },
+      { id: "toggle-wrap", label: "View: Toggle Word Wrap (Alt+Z)", group: "Editor", kind: "command", action: toggleWordWrap },
+      { id: "toggle-tab-size", label: "Editor: Switch Indent Size (2 / 4 Spaces)", group: "Editor", kind: "command", action: toggleTabSize },
+      { id: "save-all", label: "File: Save All Modified Files", group: "File", kind: "command", action: () => void saveAllFiles() },
+      { id: "close-all-tabs", label: "File: Close All Editor Tabs", group: "File", kind: "command", action: closeAllTabs },
       { id: "toggle-fullscreen", label: "Toggle Fullscreen (F11)", group: "Window", kind: "command", action: onToggleFullscreen },
     ];
 
@@ -289,17 +313,24 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
   const activeItem = items[Math.min(selectedIndex, Math.max(0, items.length - 1))];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-black/50"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[13vh] px-4 bg-black/45 backdrop-blur-[2px]"
       onClick={() => setOpen(false)}
     >
-      <div
-        className="mcode-glass-palette w-full max-w-xl overflow-hidden"
+      <motion.div
+        initial={{ opacity: 0, scale: 0.975, y: -10, filter: "blur(8px)" }}
+        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+        transition={spring.smooth}
+        style={{ transformOrigin: "top center" }}
+        className="mcode-glass-palette w-full max-w-[560px] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center gap-3 px-4 py-3 border-b"
-          style={{ borderColor: "var(--glass-border)" }}
+          style={{ borderColor: "var(--line)" }}
         >
           <Search className="w-4 h-4 shrink-0" strokeWidth={1.5} style={{ color: "var(--accent)" }} />
           <input
@@ -367,9 +398,12 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
                       width: "100%",
                       height: `${vRow.size}px`,
                       transform: `translateY(${vRow.start}px)`,
-                      background: isSelected ? "var(--surface-elevated)" : "transparent",
+                      background: isSelected ? "var(--hover)" : "transparent",
+                      boxShadow: isSelected
+                        ? "inset 2px 0 0 var(--accent)"
+                        : "none",
                     }}
-                    className="flex items-center justify-between gap-3 px-3 rounded-md text-[13px] text-left cursor-pointer transition-colors"
+                    className="flex items-center justify-between gap-3 px-3 rounded-lg text-[13px] text-left cursor-pointer transition-colors"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {item.kind === "symbol" ? (
@@ -399,7 +433,31 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+
+        <div
+          className="h-8 px-3.5 border-t flex items-center justify-between gap-3 text-[10.5px] shrink-0"
+          style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
+        >
+          <span className="flex items-center gap-3">
+            <span className="flex items-center gap-1">
+              <span className="keycap">↑</span>
+              <span className="keycap">↓</span>
+              navigate
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="keycap">↵</span>
+              open
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="keycap">esc</span>
+              dismiss
+            </span>
+          </span>
+          <span className="mono-font tabular-nums">
+            {items.length} {items.length === 1 ? "result" : "results"}
+          </span>
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }

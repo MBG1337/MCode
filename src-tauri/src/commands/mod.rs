@@ -12,4 +12,5 @@ pub mod preview_proxy;
 pub mod pty;
 pub mod search_io;
 pub mod tools;
+pub mod wakatime;
 pub mod watcher;
