@@ -1,44 +1,44 @@
 # Changelog
 
-All notable changes to **MCode** are documented in this file.
+Changes to MCode are listed here by release.
 
 ## [0.3.0] - 2026-12-04
 
 ### Added
-- **3D `.glb` / `.gltf` Model Viewer:** Lazy-loaded Three.js viewer (`GlbViewerPane`) with orbit/pan/zoom controls, studio 3-point lighting, wireframe toggle, floor grid toggle, auto-rotate, camera reset, animation playback, mesh/triangle stats, and a workspace-scoped `read_binary_file` Rust command.
-- **Full Language Syntax Highlighting:** Added CodeMirror 6 grammars for Python, Go, PHP, C/C++, Java, SQL, XML/SVG, YAML, and SCSS/Sass (alongside Rust, JS/TS/JSX/TSX, HTML, CSS, JSON, and enhanced Markdown styling), plus Status Bar language detection.
-- **VS Code Editor & Workbench Upgrades:**
-  - In-file Find & Replace (`Ctrl+F` / `Ctrl+H`), multi-cursor `Ctrl+D`, line move/duplicate/delete/comment shortcuts (`Alt+Up/Down`, `Shift+Alt+Up/Down`, `Ctrl+/`, `Ctrl+Shift+K`), bracket matching, code folding, Word Wrap toggle (`Alt+Z`), and 2/4-space indentation switching.
-  - Interactive Status Bar with live `Ln X, Col Y` + selection count (`Ctrl+G` Go to Line), `Spaces: 2/4`, `UTF-8`, `Wrap / No Wrap`, and clickable Git branch & Problems triggers.
-  - Explorer right-click context menu (`New File`, `New Folder`, `Rename`, `Delete`, `Copy Path`, `Reveal in File Explorer`) backed by new Rust `rename_entry`, `delete_entry`, and `reveal_in_explorer` commands.
-  - Wired Menu Bar actions (`File`, `Edit`, `Selection`, `View`, `Go`) and global shortcuts (`F1`, `Ctrl+G`, `Ctrl+Shift+O`, `Ctrl+Shift+E`, `Ctrl+Shift+G`, `Ctrl+Shift+M`, `Alt+Z`).
+- Built-in 3D viewer (`GlbViewerPane`) for `.glb` and `.gltf` files, lazy-loaded with Three.js. Includes orbit, pan, and zoom controls, studio lighting, wireframe and floor grid toggles, auto-rotate, camera reset, animation playback, mesh and triangle counts, and a workspace-scoped `read_binary_file` command in Rust.
+- Syntax highlighting for Python, Go, PHP, C/C++, Java, SQL, XML/SVG, YAML, and SCSS/Sass via CodeMirror 6, alongside the existing Rust, JS/TS/JSX/TSX, HTML, CSS, JSON, and Markdown grammars, plus matching language labels in the status bar.
+- In-file Find and Replace (`Ctrl+F`, `Ctrl+H`), multi-cursor selection (`Ctrl+D`), line move/duplicate/delete/comment shortcuts (`Alt+Up/Down`, `Shift+Alt+Up/Down`, `Ctrl+/`, `Ctrl+Shift+K`), bracket matching, code folding, word wrap (`Alt+Z`), and 2/4-space tab switching.
+- Interactive status bar showing live cursor position (`Ln X, Col Y`), selection length, indentation, UTF-8, word wrap state, and clickable Git branch, Go to Line (`Ctrl+G`), and Problems (`Ctrl+Shift+M`) triggers.
+- Right-click context menu in the file explorer for creating, renaming, and deleting files or folders, copying paths, and opening items in Windows File Explorer (`rename_entry`, `delete_entry`, `reveal_in_explorer`).
+- Wired menu bar actions (`File`, `Edit`, `Selection`, `View`, `Go`) and global shortcuts (`F1`, `Ctrl+G`, `Ctrl+Shift+O`, `Ctrl+Shift+E`, `Ctrl+Shift+G`, `Ctrl+Shift+M`, `Alt+Z`).
 
 ### Changed
-- **Context-Aware App Preview:** The Preview button in the Activity Bar and Split Preview button now appear only when a `localhost` / `127.0.0.1` URL is detected in terminal output or when editing `.html` / `.htm` / `.svg` files (with live `srcDoc` HTML preview).
-- **Clearer UI Naming:** Renamed **Liquid Glass** → **Glassmorphism** (with an on/off toggle and Command Palette action) and **Eco Mode** → **Power Saving Mode** (`Power Saving: On` / `Power Saving: Off` switcher).
+- Overhauled the UI with glassmorphism across panels, cards, menus, the title bar, and the Themes and Settings views, paired with a customizable blur slider (`--glass-blur`) and updated syntax/editor contrast on the default dark theme.
+- App Preview and Split Preview buttons now stay hidden unless a `localhost` or `127.0.0.1` URL is detected in terminal output or an `.html`, `.htm`, or `.svg` file is open (with live `srcDoc` HTML preview).
+- Renamed "Liquid Glass" to "Glassmorphism" (with an on/off toggle and Command Palette command) and "Eco Mode" to "Power Saving Mode" (`Power Saving: On` / `Power Saving: Off`).
 
 ## [0.2.0] - 2026-11-27
 
 ### Added
-- **Live File Sync in Open Tabs:** Open, unmodified editor tabs now update in real time as AI agents or external tools edit files on disk, using minimal-diff CodeMirror updates to preserve your cursor and scroll position.
-- **Customizable Glassmorphism UI:** Added glassmorphism styling across panels, cards, menus, and the Themes / Settings views, along with a customizable **Glass Blur** (`--glass-blur`) slider in Appearance Studio.
-- **Antigravity-Style AI Panel:** Redesigned the right AI panel with `GlassMenu` selectors, installed-only agent filtering, `agy --model` selection, and session token/usage tracking.
-- **Windows Completion Notifications:** Sends a native Windows notification when AI generation finishes or encounters an error.
-- **WakaTime Integration:** Added Rust-backed WakaTime tracking with live coding-time status bar display and configuration in Settings.
-- **Local Preview Proxy & Updated Icons:** Added a built-in local preview proxy and updated MCode desktop and installer icons.
+- Real-time syncing for open, unmodified editor tabs when AI agents or external tools write to disk, using minimal-diff CodeMirror updates so cursor and scroll position stay put.
+- Glassmorphism styling across panels, cards, and settings pages with an adjustable `--glass-blur` slider in Appearance Studio.
+- Redesigned right AI panel modeled on Antigravity, with `GlassMenu` pickers, installed-only agent filtering, `agy --model` support, and session usage tracking.
+- Native Windows notifications when AI generation finishes or errors out.
+- WakaTime integration in Rust with live coding-time readout in the status bar and setup in Settings.
+- Localhost preview proxy and updated MCode app and installer icons.
 
 ### Changed
-- **Default Theme Syntax Highlighting:** Upgraded `MCODE_SYNTAX_HIGHLIGHT` and `MCODE_EDITOR_THEME` for sharper syntax contrast and readability on the default dark theme.
-- **Faster File Watcher:** Tuned the Rust `notify` watcher debounce (`60ms` poll, `90ms` idle / `180ms` max batch window) and split fast open-tab content syncing (`50ms`) from heavier workspace tree/Git refreshes (`550ms`).
+- Improved default dark theme contrast (`MCODE_SYNTAX_HIGHLIGHT` and `MCODE_EDITOR_THEME`).
+- Sped up the Rust `notify` file watcher (`60ms` poll, `90ms` idle / `180ms` max batch window) and separated fast open-tab syncing (`50ms`) from workspace tree and Git refreshes (`550ms`).
 
 ### Fixed
-- **Live Agent Thinking & Tool Streaming (`agy`):** Fixed `stream-json` parsing so tool actions (`Analyzed`, `Ran`, `Edited`, etc.) stream with their file/command targets instead of hanging on `Thinking...` or emitting bare action lines.
-- **Windows CLI Shim Launching:** Fixed `%1 is not a valid Win32 application (os error 193)` when launching npm-installed CLIs (`opencode`, `agy`, etc.) by resolving `.cmd` / `.ps1` shims properly on Windows.
-- **Explorer Folder Collapse:** Preserved expanded directory state (`mergeExpandedChildren`) across workspace refreshes so open folders no longer snap shut while AI agents edit files.
+- `agy` `stream-json` parsing now streams tool actions (`Analyzed`, `Ran`, `Edited`) with their file or command targets instead of hanging on `Thinking...` or printing bare action labels.
+- Fixed Windows `.cmd` and `.ps1` shim launching (`os error 193`) for npm-installed CLI agents such as `opencode` and `agy`.
+- Preserved expanded folders (`mergeExpandedChildren`) across workspace refreshes so open directories no longer collapse during AI edits.
 
 ## [0.1.0] - 2026-11-26
 
 ### Added
-- Initial release of **MCode** for Windows (Tauri v2 + Rust backend + React / CodeMirror 6 frontend).
-- CodeMirror 6 editor with minimap, Git markers, and TypeScript / ESLint / Rust diagnostics.
-- Built-in terminal (`xterm.js` + `portable-pty`), Git overview/diff/history, live localhost preview, Eco Mode, and VS Code `.vsix` theme/extension import.
+- Initial Windows release of MCode (Tauri v2, Rust backend, React and CodeMirror 6 frontend).
+- CodeMirror 6 editor with minimap, Git gutter markers, and TypeScript, ESLint, and Rust diagnostics.
+- Built-in terminal (`xterm.js` + `portable-pty`), Git overview/diff/history, localhost preview, Power Saving Mode, and VS Code `.vsix` theme and extension import.
