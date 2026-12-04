@@ -102,13 +102,20 @@ async fn handle_connection(mut client: TcpStream, target_port: u16, proxy_port: 
         return;
     };
 
-    let mut is_websocket = false;
+    let header_lines: Vec<&str> = lines.collect();
+    let is_websocket = header_lines.iter().any(|line| {
+        line.split_once(':').is_some_and(|(name, val)| {
+            name.trim().eq_ignore_ascii_case("upgrade")
+                && val.trim().eq_ignore_ascii_case("websocket")
+        })
+    });
+
     let mut rewritten_headers = Vec::new();
     let proxy_origin = format!("http://127.0.0.1:{proxy_port}");
     let proxy_localhost_origin = format!("http://localhost:{proxy_port}");
     let target_origin = format!("http://localhost:{target_port}");
 
-    for line in lines {
+    for line in header_lines {
         if line.is_empty() {
             continue;
         }
@@ -130,12 +137,6 @@ async fn handle_connection(mut client: TcpStream, target_port: u16, proxy_port: 
                         .replace(&proxy_origin, &target_origin)
                         .replace(&proxy_localhost_origin, &target_origin);
                     rewritten_headers.push(format!("Referer: {next_ref}"));
-                }
-                "upgrade" => {
-                    if val_trimmed.eq_ignore_ascii_case("websocket") {
-                        is_websocket = true;
-                    }
-                    rewritten_headers.push(line.to_string());
                 }
                 "connection" => {
                     if is_websocket {

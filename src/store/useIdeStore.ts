@@ -70,13 +70,29 @@ import {
 } from "../vscode/cmPluginBridge";
 import { DEFAULT_APPEARANCE, applyAppearanceToDom } from "./appearancePresets";
 import { getRegisteredEditorView } from "../lib/aiContext";
+import {
+  DEFAULT_KEYBINDINGS,
+  type KeybindingMap,
+  type KeyCommandId,
+} from "../lib/keybindings";
 
 const APPEARANCE_STORAGE_KEY = "mcode.appearance.v8";
+const KEYBINDINGS_STORAGE_KEY = "mcode.keybindings.v1";
 const RPC_STORAGE_KEY = "mcode.discordRpc.v2";
 const PLUGIN_THEME_STORAGE_KEY = "mcode.pluginTheme.v1";
 const ECO_STORAGE_KEY = "mcode.ecoMode.v1";
 const SETUP_STORAGE_KEY = "mcode.setupComplete.v1";
 const RECENT_PROJECTS_KEY = "mcode.recentProjects.v1";
+const LAST_TASK_STORAGE_KEY = "mcode.lastTaskId.v1";
+const CUSTOM_TASKS_STORAGE_KEY = "mcode.customTasks.v1";
+
+export interface CustomTask {
+  id: string;
+  label: string;
+  command: string;
+  shortcut?: string;
+  source: "custom";
+}
 
 export const DEFAULT_RPC_CONFIG: DiscordRpcConfig = {
   enabled: true,
@@ -158,6 +174,7 @@ interface IdeState {
 
   ecoMode: boolean;
   lspStatus: LspStatus;
+  keybindings: KeybindingMap;
 
   rpcConfig: DiscordRpcConfig;
   rpcStatus: DiscordRpcStatus;
@@ -190,6 +207,9 @@ interface IdeState {
   cursorPos: { line: number; col: number; selected: number };
   wordWrap: boolean;
   tabSize: 2 | 4;
+  autoSave: boolean;
+  navHistory: string[];
+  navIndex: number;
 
   diffTabOpen: boolean;
   previewTabOpen: boolean;
@@ -210,6 +230,8 @@ interface IdeState {
   activeTerminalId: string;
   queuedCommand: string | null;
   workspaceTasks: WorkspaceTask[];
+  customTasks: CustomTask[];
+  lastTaskId: string | null;
   pendingAiMerge: { filePath: string; original: string; modified: string } | null;
 
   gitOverview: GitOverview;
@@ -235,6 +257,8 @@ interface IdeState {
   setPaletteOpen: (open: boolean, prefix?: string) => void;
   setSetupOpen: (open: boolean) => void;
   completeSetup: () => void;
+  setKeybinding: (id: KeyCommandId, binding: string) => void;
+  resetKeybindings: () => void;
   setLowEndMode: (enabled: boolean) => Promise<void>;
   setRpcConfig: (next: DiscordRpcConfig) => void;
   setRpcStatus: (status: DiscordRpcStatus) => void;
@@ -265,6 +289,11 @@ interface IdeState {
   setCursorPos: (pos: { line: number; col: number; selected: number }) => void;
   toggleWordWrap: () => void;
   toggleTabSize: () => void;
+  toggleAutoSave: () => void;
+  revertFile: (path: string) => Promise<void>;
+  closeFolder: () => void;
+  goBack: () => void;
+  goForward: () => void;
   setDetectedPreviewUrl: (url: string | null) => void;
 
   setActiveCenterTarget: (target: string | null) => void;
@@ -301,7 +330,10 @@ interface IdeState {
   setPtyId: (tabId: string, ptyId: string) => void;
   runInTerminal: (cmd: string) => void;
   consumeQueuedCommand: () => void;
-  runDetectedTask: (task?: WorkspaceTask) => void;
+  runDetectedTask: (task?: WorkspaceTask | CustomTask) => void;
+  setLastTaskId: (id: string) => void;
+  addCustomTask: (label: string, command: string, shortcut?: string) => void;
+  removeCustomTask: (id: string) => void;
   setPendingAiMerge: (merge: { filePath: string; original: string; modified: string } | null) => void;
 
   setEnvInfo: (env: EnvironmentInfo) => void;
@@ -399,6 +431,10 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   ecoMode: loadBool(ECO_STORAGE_KEY, false),
   lspStatus: { ecoMode: loadBool(ECO_STORAGE_KEY, false), activeServers: [], message: "LSP idle" },
+  keybindings: {
+    ...DEFAULT_KEYBINDINGS,
+    ...loadJson<Partial<KeybindingMap>>(KEYBINDINGS_STORAGE_KEY, {}),
+  },
 
   rpcConfig: loadJson<DiscordRpcConfig>(RPC_STORAGE_KEY, DEFAULT_RPC_CONFIG),
   rpcStatus: { enabled: true, connected: false, message: "Connecting" },
@@ -449,6 +485,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   cursorPos: { line: 1, col: 1, selected: 0 },
   wordWrap: false,
   tabSize: 2,
+  autoSave: false,
+  navHistory: [],
+  navIndex: -1,
 
   diffTabOpen: false,
   previewTabOpen: false,
@@ -469,6 +508,14 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   activeTerminalId: "term-1",
   queuedCommand: null,
   workspaceTasks: [],
+  customTasks: loadJson<CustomTask[]>(CUSTOM_TASKS_STORAGE_KEY, []),
+  lastTaskId: (() => {
+    try {
+      return localStorage.getItem(LAST_TASK_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  })(),
   pendingAiMerge: null,
 
   gitOverview: { isRepo: false, branch: "main", changedFiles: [], worktrees: [] },
@@ -509,6 +556,23 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   setAppearanceOpen: (open) => set({ appearanceOpen: open }),
   setPaletteOpen: (open, prefix = "") => set({ paletteOpen: open, palettePrefix: prefix }),
   setSetupOpen: (setupOpen) => set({ setupOpen }),
+  setKeybinding: (id, binding) => {
+    const next = { ...get().keybindings, [id]: binding };
+    try {
+      localStorage.setItem(KEYBINDINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+    set({ keybindings: next });
+  },
+  resetKeybindings: () => {
+    try {
+      localStorage.setItem(KEYBINDINGS_STORAGE_KEY, JSON.stringify(DEFAULT_KEYBINDINGS));
+    } catch {
+      // Ignore quota errors
+    }
+    set({ keybindings: { ...DEFAULT_KEYBINDINGS } });
+  },
   completeSetup: () => {
     try {
       localStorage.setItem(SETUP_STORAGE_KEY, "true");
@@ -927,6 +991,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       const lines = content.split("\n").length;
       const bytes = new Blob([content]).size;
       set({ activeFileStats: { lines, words, bytes } });
+      if (get().autoSave) {
+        void get().saveFile(path);
+      }
     }, 200);
   },
 
@@ -977,7 +1044,21 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }),
 
   setActiveCenterTarget: (target) => {
-    set({ activeCenterTarget: target });
+    set((state) => {
+      const prev = state.activeCenterTarget;
+      if (!target || target === prev || target.startsWith("special:")) {
+        return { activeCenterTarget: target };
+      }
+      const sliced = state.navHistory.slice(0, state.navIndex + 1);
+      if (sliced[sliced.length - 1] !== target) {
+        sliced.push(target);
+      }
+      return {
+        activeCenterTarget: target,
+        navHistory: sliced.slice(-40),
+        navIndex: Math.min(sliced.length - 1, 39),
+      };
+    });
     if (target && !target.startsWith("special:")) {
       const text = get().drafts[target] ?? "";
       set({
@@ -987,6 +1068,63 @@ export const useIdeStore = create<IdeState>((set, get) => ({
           bytes: new Blob([text]).size,
         },
       });
+    }
+  },
+  toggleAutoSave: () => set((state) => ({ autoSave: !state.autoSave })),
+  revertFile: async (path) => {
+    try {
+      const res = await readTextFile(path);
+      set((state) => {
+        const view = getRegisteredEditorView(path);
+        if (view && view.state.doc.toString() !== res.content) {
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: res.content },
+          });
+        }
+        return {
+          drafts: { ...state.drafts, [path]: res.content },
+          openTabs: state.openTabs.map((t) =>
+            t.path === path
+              ? { ...t, savedContent: res.content, isDirty: false, bytes: res.bytes }
+              : t
+          ),
+          activeFileStats: computeFastStats(res.content, res.bytes),
+        };
+      });
+    } catch {
+      // Ignore missing/binary revert
+    }
+  },
+  closeFolder: () =>
+    set({
+      activeProjectId: "",
+      fileTree: [],
+      expandedDirs: {},
+      openTabs: [],
+      drafts: {},
+      activeCenterTarget: null,
+      diffTabOpen: false,
+      previewTabOpen: false,
+      splitPreview: false,
+      detectedPreviewUrl: null,
+      activeFileStats: { lines: 0, words: 0, bytes: 0 },
+    }),
+  goBack: () => {
+    const s = get();
+    if (s.navIndex <= 0) return;
+    const nextIdx = s.navIndex - 1;
+    const target = s.navHistory[nextIdx];
+    if (target) {
+      set({ navIndex: nextIdx, activeCenterTarget: target });
+    }
+  },
+  goForward: () => {
+    const s = get();
+    if (s.navIndex >= s.navHistory.length - 1) return;
+    const nextIdx = s.navIndex + 1;
+    const target = s.navHistory[nextIdx];
+    if (target) {
+      set({ navIndex: nextIdx, activeCenterTarget: target });
     }
   },
 
@@ -1017,7 +1155,14 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   setCursorPos: (pos) => set({ cursorPos: pos }),
   toggleWordWrap: () => set((state) => ({ wordWrap: !state.wordWrap })),
   toggleTabSize: () => set((state) => ({ tabSize: state.tabSize === 2 ? 4 : 2 })),
-  setDetectedPreviewUrl: (url) => set({ detectedPreviewUrl: url }),
+  setDetectedPreviewUrl: (url) =>
+    set((state) => ({
+      detectedPreviewUrl: url,
+      // A dev server URL is the clearest signal that a preview is useful, so
+      // surface it next to the editor without stealing the active tab.
+      splitPreview:
+        url && state.projects.length > 0 ? true : state.splitPreview,
+    })),
   saveAllFiles: async () => {
     const dirtyTabs = get().openTabs.filter((t) => t.isDirty);
     for (const tab of dirtyTabs) {
@@ -1203,10 +1348,68 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   runInTerminal: (cmd) => set({ bottomOpen: true, bottomTab: "terminal", queuedCommand: cmd }),
   consumeQueuedCommand: () => set({ queuedCommand: null }),
+  setLastTaskId: (id) => {
+    try {
+      localStorage.setItem(LAST_TASK_STORAGE_KEY, id);
+    } catch {
+      // Ignore storage error
+    }
+    set({ lastTaskId: id });
+  },
+
+  addCustomTask: (label, command, shortcut) => {
+    const cleanCmd = command.trim();
+    if (!cleanCmd) return;
+    const item: CustomTask = {
+      id: `custom-${Date.now()}`,
+      label: label.trim() || cleanCmd,
+      command: cleanCmd.endsWith("\r") ? cleanCmd : `${cleanCmd}\r`,
+      shortcut: shortcut?.trim() || undefined,
+      source: "custom",
+    };
+    const next = [...get().customTasks, item];
+    try {
+      localStorage.setItem(CUSTOM_TASKS_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(LAST_TASK_STORAGE_KEY, item.id);
+    } catch {
+      // Ignore storage error
+    }
+    set({ customTasks: next, lastTaskId: item.id });
+  },
+
+  removeCustomTask: (id) => {
+    const next = get().customTasks.filter((t) => t.id !== id);
+    try {
+      localStorage.setItem(CUSTOM_TASKS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+    set({
+      customTasks: next,
+      lastTaskId: get().lastTaskId === id ? null : get().lastTaskId,
+    });
+  },
+
   runDetectedTask: (task) => {
-    const target = task ?? get().workspaceTasks[0];
+    const s = get();
+    const all = [...s.workspaceTasks, ...s.customTasks];
+    const target =
+      task ??
+      all.find((t) => t.id === s.lastTaskId) ??
+      s.workspaceTasks[0] ??
+      s.customTasks[0];
     if (!target) return;
-    set({ bottomOpen: true, bottomTab: "terminal", queuedCommand: target.command });
+    try {
+      localStorage.setItem(LAST_TASK_STORAGE_KEY, target.id);
+    } catch {
+      // Ignore storage error
+    }
+    set({
+      lastTaskId: target.id,
+      bottomOpen: true,
+      bottomTab: "terminal",
+      queuedCommand: target.command,
+    });
   },
   setPendingAiMerge: (pendingAiMerge) => set({ pendingAiMerge }),
 

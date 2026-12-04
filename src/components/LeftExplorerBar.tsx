@@ -210,6 +210,7 @@ export function LeftExplorerBar() {
 
   return (
     <aside
+      data-tour="explorer"
       style={{ width }}
       className="shrink-0 h-full mcode-region-sidebar flex flex-col overflow-hidden"
     >

@@ -5,7 +5,7 @@ import { AtSign, FileCode2, Hash, Search, Terminal } from "lucide-react";
 import { getRegisteredEditorView } from "../lib/aiContext";
 import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
-import { useIdeStore } from "../store/useIdeStore";
+import { useIdeStore, isHtmlPreviewFile } from "../store/useIdeStore";
 import {
   extractFileSymbols,
   fuzzySearchFiles,
@@ -53,6 +53,9 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
   const setRightAiOpen = useIdeStore((s) => s.setRightAiOpen);
   const bottomOpen = useIdeStore((s) => s.bottomOpen);
   const setBottomOpen = useIdeStore((s) => s.setBottomOpen);
+  const previewTabOpen = useIdeStore((s) => s.previewTabOpen);
+  const detectedPreviewUrl = useIdeStore((s) => s.detectedPreviewUrl);
+  const keybindings = useIdeStore((s) => s.keybindings);
   const openDiffInCenter = useIdeStore((s) => s.openDiffInCenter);
   const openPreviewInCenter = useIdeStore((s) => s.openPreviewInCenter);
   const toggleSplitPreview = useIdeStore((s) => s.toggleSplitPreview);
@@ -143,13 +146,17 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
   };
 
   const commandItems = useMemo<PaletteItem[]>(() => {
+    const previewAvailable =
+      previewTabOpen ||
+      Boolean(detectedPreviewUrl) ||
+      isHtmlPreviewFile(activeCenterTarget);
     const base: PaletteItem[] = [
-      { id: "toggle-explorer", label: "Toggle Left Sidebar (Ctrl+B)", group: "Layout", kind: "command", action: () => setLeftBarOpen(!leftBarOpen) },
-      { id: "open-search", label: "Search Workspace Text (Ctrl+Shift+F)", group: "Search", kind: "command", action: () => { setLeftBarOpen(true); setLeftBarTab("search"); } },
+      { id: "toggle-explorer", label: `Toggle Left Sidebar (${keybindings.toggleExplorer})`, group: "Layout", kind: "command", action: () => setLeftBarOpen(!leftBarOpen) },
+      { id: "open-search", label: `Search Workspace Text (${keybindings.searchWorkspace})`, group: "Search", kind: "command", action: () => { setLeftBarOpen(true); setLeftBarTab("search"); } },
       { id: "open-themes", label: "Open Themes Library (Ctrl+Shift+X)", group: "Themes", kind: "command", action: () => { setLeftBarOpen(true); setLeftBarTab("extensions"); } },
       { id: "open-git", label: "Open Git History & Graph", group: "Git", kind: "command", action: () => { setLeftBarOpen(true); setLeftBarTab("git"); } },
-      { id: "toggle-ai", label: "Toggle Right AI Panel (Ctrl+L)", group: "Layout", kind: "command", action: () => setRightAiOpen(!rightAiOpen) },
-      { id: "toggle-term", label: "Toggle Terminal Panel (Ctrl+`)", group: "Layout", kind: "command", action: () => setBottomOpen(!bottomOpen) },
+      { id: "toggle-ai", label: `Toggle Right AI Panel (${keybindings.toggleAi})`, group: "Layout", kind: "command", action: () => setRightAiOpen(!rightAiOpen) },
+      { id: "toggle-term", label: `Toggle Terminal Panel (${keybindings.toggleTerminal})`, group: "Layout", kind: "command", action: () => setBottomOpen(!bottomOpen) },
       {
         id: "toggle-eco",
         label: ecoMode ? "Power Saving Mode: Turn Off" : "Power Saving Mode: Turn On",
@@ -165,8 +172,12 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
         action: () => setAppearance({ ...appearance, liquidGlass: !appearance.liquidGlass }),
       },
       { id: "open-diff", label: "Open Git Diff in Editor", group: "View", kind: "command", action: openDiffInCenter },
-      { id: "open-preview", label: "Open Live App Preview", group: "View", kind: "command", action: openPreviewInCenter },
-      { id: "split-preview", label: "Toggle Split Preview Right", group: "View", kind: "command", action: toggleSplitPreview },
+      ...(previewAvailable
+        ? [
+            { id: "open-preview", label: "Open Live App Preview", group: "View", kind: "command" as const, action: openPreviewInCenter },
+            { id: "split-preview", label: "Toggle Split Preview Right", group: "View", kind: "command" as const, action: toggleSplitPreview },
+          ]
+        : []),
       { id: "new-thread", label: "New AI Thread", group: "AI", kind: "command", action: newThread },
       { id: "open-project", label: "Open Project Folder", group: "Workspace", kind: "command", action: () => void addProject() },
       { id: "open-settings", label: "Open Settings", group: "Settings", kind: "command", action: () => setAppearanceOpen(true) },
@@ -242,6 +253,10 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
     leftBarOpen,
     rightAiOpen,
     bottomOpen,
+    previewTabOpen,
+    detectedPreviewUrl,
+    keybindings,
+    activeCenterTarget,
     onToggleFullscreen,
   ]);
 

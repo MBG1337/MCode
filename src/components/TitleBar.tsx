@@ -3,23 +3,30 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowsInSimple,
   ArrowsOutSimple,
+  CaretDown,
+  Check,
   Cpu,
   FolderPlus,
   MagnifyingGlass,
   Minus,
   Play,
+  Plus,
   SidebarSimple,
   Sparkle,
   Square,
   TerminalWindow,
+  Trash,
   X,
 } from "@phosphor-icons/react";
-import { copyLineDown, moveLineDown, moveLineUp, redo, toggleComment, undo } from "@codemirror/commands";
-import { openSearchPanel, selectNextOccurrence } from "@codemirror/search";
+import { copyLineDown, copyLineUp, moveLineDown, moveLineUp, redo, toggleComment, undo } from "@codemirror/commands";
+import { nextDiagnostic, previousDiagnostic } from "@codemirror/lint";
+import { openSearchPanel, selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
+import { captureBinding } from "../lib/keybindings";
 import { getRegisteredEditorView } from "../lib/aiContext";
 import { spring } from "../lib/motion";
 import { useAiStore } from "../store/useAiStore";
-import { useIdeStore } from "../store/useIdeStore";
+import { useIdeStore, type CustomTask } from "../store/useIdeStore";
+import type { WorkspaceTask } from "../types/workspace";
 import { pickFileDialog, registerWorkspaceRoot } from "../types/tauri";
 import { MCodeLogo } from "./MCodeLogo";
 
@@ -59,8 +66,17 @@ export function TitleBar({
   const bottomOpen = useIdeStore((s) => s.bottomOpen);
   const rightAiOpen = useIdeStore((s) => s.rightAiOpen);
   const ecoMode = useIdeStore((s) => s.ecoMode);
+  const keybindings = useIdeStore((s) => s.keybindings);
   const updateInfo = useIdeStore((s) => s.updateInfo);
-  const primaryTask = useIdeStore((s) => s.workspaceTasks[0] ?? null);
+  const workspaceTasks = useIdeStore((s) => s.workspaceTasks);
+  const customTasks = useIdeStore((s) => s.customTasks);
+  const lastTaskId = useIdeStore((s) => s.lastTaskId);
+  const allTasks: Array<WorkspaceTask | CustomTask> = [...workspaceTasks, ...customTasks];
+  const primaryTask =
+    allTasks.find((t) => t.id === lastTaskId) ??
+    workspaceTasks[0] ??
+    customTasks[0] ??
+    null;
 
   const authMode = useAiStore((s) => s.authMode);
   const selectedAgent = useAiStore((s) => s.selectedAgent);
@@ -78,7 +94,16 @@ export function TitleBar({
   const saveAllFiles = useIdeStore((s) => s.saveAllFiles);
   const closeFileTab = useIdeStore((s) => s.closeFileTab);
   const closeAllTabs = useIdeStore((s) => s.closeAllTabs);
+  const closeFolder = useIdeStore((s) => s.closeFolder);
+  const revertFile = useIdeStore((s) => s.revertFile);
+  const autoSave = useIdeStore((s) => s.autoSave);
+  const toggleAutoSave = useIdeStore((s) => s.toggleAutoSave);
+  const wordWrap = useIdeStore((s) => s.wordWrap);
   const toggleWordWrap = useIdeStore((s) => s.toggleWordWrap);
+  const goBack = useIdeStore((s) => s.goBack);
+  const goForward = useIdeStore((s) => s.goForward);
+  const runInTerminal = useIdeStore((s) => s.runInTerminal);
+  const checkUpdates = useIdeStore((s) => s.checkUpdates);
   const selectLeftTab = useIdeStore((s) => s.selectLeftTab);
   const setLeftBarOpen = useIdeStore((s) => s.setLeftBarOpen);
   const setBottomOpen = useIdeStore((s) => s.setBottomOpen);
@@ -90,20 +115,33 @@ export function TitleBar({
   const setSetupOpen = useIdeStore((s) => s.setSetupOpen);
   const toggleEcoMode = useIdeStore((s) => s.toggleEcoMode);
   const runDetectedTask = useIdeStore((s) => s.runDetectedTask);
+  const addCustomTask = useIdeStore((s) => s.addCustomTask);
+  const removeCustomTask = useIdeStore((s) => s.removeCustomTask);
   const runEslintScan = useIdeStore((s) => s.runEslintScan);
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [taskMenuOpen, setTaskMenuOpen] = useState(false);
+  const [newTaskLabel, setNewTaskLabel] = useState("");
+  const [newTaskCmd, setNewTaskCmd] = useState("");
+  const [newTaskShortcut, setNewTaskShortcut] = useState("");
   const menuBarRef = useRef<HTMLDivElement | null>(null);
+  const taskMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!openMenu && !taskMenuOpen) return;
     const onDown = (e: globalThis.MouseEvent) => {
-      if (menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) {
+      if (openMenu && menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
+      }
+      if (taskMenuOpen && taskMenuRef.current && !taskMenuRef.current.contains(e.target as Node)) {
+        setTaskMenuOpen(false);
       }
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") setOpenMenu(null);
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+        setTaskMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -111,7 +149,7 @@ export function TitleBar({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [openMenu]);
+  }, [openMenu, taskMenuOpen]);
 
   const handleOpenSingleFile = async () => {
     const file = await pickFileDialog();
@@ -125,7 +163,7 @@ export function TitleBar({
 
   type MenuEntry =
     | { kind: "sep" }
-    | { kind: "item"; label: string; shortcut?: string; onClick: () => void };
+    | { kind: "item"; label: string; shortcut?: string; checked?: boolean; onClick: () => void };
 
   const runEditorCmd = (fn: (view: NonNullable<ReturnType<typeof getRegisteredEditorView>>) => boolean) => {
     const view = activeFilePath ? getRegisteredEditorView(activeFilePath) : undefined;
@@ -135,10 +173,38 @@ export function TitleBar({
     }
   };
 
+  const runActiveFileInTerminal = () => {
+    if (!activeFilePath) return;
+    const lower = activeFilePath.toLowerCase();
+    let cmd = "";
+    if (lower.endsWith(".py")) cmd = `python "${activeFilePath}"`;
+    else if (lower.endsWith(".js") || lower.endsWith(".mjs")) cmd = `node "${activeFilePath}"`;
+    else if (lower.endsWith(".ts")) cmd = `npx tsx "${activeFilePath}"`;
+    else if (lower.endsWith(".go")) cmd = `go run "${activeFilePath}"`;
+    else if (lower.endsWith(".rs")) cmd = `cargo run`;
+    else if (lower.endsWith(".ps1")) cmd = `powershell -ExecutionPolicy Bypass -File "${activeFilePath}"`;
+    if (cmd) {
+      setBottomOpen(true);
+      setBottomTab("terminal");
+      runInTerminal(cmd);
+    }
+  };
+
+  const runSelectedTextInTerminal = () => {
+    const view = activeFilePath ? getRegisteredEditorView(activeFilePath) : undefined;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    const text = (from === to ? view.state.doc.lineAt(from).text : view.state.sliceDoc(from, to)).trim();
+    if (!text) return;
+    setBottomOpen(true);
+    setBottomTab("terminal");
+    runInTerminal(text);
+  };
+
   const menus: Record<string, MenuEntry[]> = {
     File: [
-      { kind: "item", label: "Open File…", onClick: () => void handleOpenSingleFile() },
-      { kind: "item", label: "Open Folder…", onClick: () => void addProject() },
+      { kind: "item", label: "Open File…", shortcut: "Ctrl+O", onClick: () => void handleOpenSingleFile() },
+      { kind: "item", label: "Open Folder…", shortcut: "Ctrl+K Ctrl+O", onClick: () => void addProject() },
       { kind: "sep" },
       {
         kind: "item",
@@ -148,32 +214,76 @@ export function TitleBar({
           if (activeFilePath) void saveFile(activeFilePath);
         },
       },
+      { kind: "item", label: "Save All", onClick: () => void saveAllFiles() },
+      { kind: "item", label: "Auto Save", checked: autoSave, onClick: toggleAutoSave },
       {
         kind: "item",
-        label: "Save All",
-        onClick: () => void saveAllFiles(),
+        label: "Revert File",
+        onClick: () => {
+          if (activeFilePath) void revertFile(activeFilePath);
+        },
       },
+      { kind: "sep" },
       {
         kind: "item",
-        label: "Close Tab",
+        label: "Close Editor",
+        shortcut: "Ctrl+F4",
         onClick: () => {
           if (activeFilePath) closeFileTab(activeFilePath);
         },
       },
-      {
-        kind: "item",
-        label: "Close All Tabs",
-        onClick: closeAllTabs,
-      },
+      { kind: "item", label: "Close All Editors", onClick: closeAllTabs },
+      { kind: "item", label: "Close Folder", onClick: closeFolder },
       { kind: "sep" },
-      { kind: "item", label: "Settings", shortcut: "Ctrl+Alt+A", onClick: () => setAppearanceOpen(true) },
+      { kind: "item", label: "Preferences / Settings", shortcut: keybindings.openSettings, onClick: () => setAppearanceOpen(true) },
+      { kind: "item", label: "Exit", shortcut: "Alt+F4", onClick: onClose },
     ],
     Edit: [
       { kind: "item", label: "Undo", shortcut: "Ctrl+Z", onClick: () => runEditorCmd(undo) },
       { kind: "item", label: "Redo", shortcut: "Ctrl+Y", onClick: () => runEditorCmd(redo) },
       { kind: "sep" },
-      { kind: "item", label: "Find in File", shortcut: "Ctrl+F", onClick: () => runEditorCmd(openSearchPanel) },
-      { kind: "item", label: "Find in Files", shortcut: "Ctrl+Shift+F", onClick: () => selectLeftTab("search") },
+      {
+        kind: "item",
+        label: "Cut",
+        shortcut: "Ctrl+X",
+        onClick: () =>
+          runEditorCmd((view) => {
+            const { from, to } = view.state.selection.main;
+            if (from === to) return false;
+            void navigator.clipboard?.writeText(view.state.sliceDoc(from, to));
+            view.dispatch({ changes: { from, to, insert: "" } });
+            return true;
+          }),
+      },
+      {
+        kind: "item",
+        label: "Copy",
+        shortcut: "Ctrl+C",
+        onClick: () =>
+          runEditorCmd((view) => {
+            const { from, to } = view.state.selection.main;
+            if (from === to) return false;
+            void navigator.clipboard?.writeText(view.state.sliceDoc(from, to));
+            return true;
+          }),
+      },
+      {
+        kind: "item",
+        label: "Paste",
+        shortcut: "Ctrl+V",
+        onClick: () =>
+          runEditorCmd((view) => {
+            void navigator.clipboard?.readText().then((txt) => {
+              if (!txt) return;
+              const { from, to } = view.state.selection.main;
+              view.dispatch({ changes: { from, to, insert: txt } });
+            });
+            return true;
+          }),
+      },
+      { kind: "sep" },
+      { kind: "item", label: "Find", shortcut: "Ctrl+F", onClick: () => runEditorCmd(openSearchPanel) },
+      { kind: "item", label: "Find in Files", shortcut: keybindings.searchWorkspace, onClick: () => selectLeftTab("search") },
       { kind: "sep" },
       { kind: "item", label: "Toggle Line Comment", shortcut: "Ctrl+/", onClick: () => runEditorCmd(toggleComment) },
     ],
@@ -188,19 +298,36 @@ export function TitleBar({
             return true;
           }),
       },
-      { kind: "item", label: "Add Next Occurrence", shortcut: "Ctrl+D", onClick: () => runEditorCmd(selectNextOccurrence) },
       { kind: "sep" },
+      { kind: "item", label: "Copy Line Up", shortcut: "Shift+Alt+Up", onClick: () => runEditorCmd(copyLineUp) },
+      { kind: "item", label: "Copy Line Down", shortcut: "Shift+Alt+Down", onClick: () => runEditorCmd(copyLineDown) },
       { kind: "item", label: "Move Line Up", shortcut: "Alt+Up", onClick: () => runEditorCmd(moveLineUp) },
       { kind: "item", label: "Move Line Down", shortcut: "Alt+Down", onClick: () => runEditorCmd(moveLineDown) },
-      { kind: "item", label: "Duplicate Line Down", shortcut: "Shift+Alt+Down", onClick: () => runEditorCmd(copyLineDown) },
+      {
+        kind: "item",
+        label: "Duplicate Selection",
+        onClick: () =>
+          runEditorCmd((view) => {
+            const { from, to } = view.state.selection.main;
+            if (from === to) return copyLineDown(view);
+            const txt = view.state.sliceDoc(from, to);
+            view.dispatch({ changes: { from: to, to, insert: txt }, selection: { anchor: to, head: to + txt.length } });
+            return true;
+          }),
+      },
+      { kind: "sep" },
+      { kind: "item", label: "Add Next Occurrence", shortcut: "Ctrl+D", onClick: () => runEditorCmd(selectNextOccurrence) },
+      { kind: "item", label: "Select All Occurrences", shortcut: "Ctrl+Shift+L", onClick: () => runEditorCmd(selectSelectionMatches) },
     ],
     View: [
-      { kind: "item", label: "Command Palette…", shortcut: "Ctrl+Shift+P", onClick: () => setPaletteOpen(true, ">") },
+      { kind: "item", label: "Command Palette…", shortcut: keybindings.commandActions, onClick: () => setPaletteOpen(true, ">") },
       { kind: "sep" },
       { kind: "item", label: "Explorer", shortcut: "Ctrl+Shift+E", onClick: () => selectLeftTab("explorer") },
-      { kind: "item", label: "Search", shortcut: "Ctrl+Shift+F", onClick: () => selectLeftTab("search") },
-      { kind: "item", label: "Source Control (Git)", shortcut: "Ctrl+Shift+G", onClick: () => selectLeftTab("git") },
-      { kind: "item", label: "VS Code Themes", shortcut: "Ctrl+Shift+X", onClick: () => selectLeftTab("extensions") },
+      { kind: "item", label: "Search", shortcut: keybindings.searchWorkspace, onClick: () => selectLeftTab("search") },
+      { kind: "item", label: "Source Control", shortcut: "Ctrl+Shift+G", onClick: () => selectLeftTab("git") },
+      { kind: "item", label: "Extensions & Themes", shortcut: "Ctrl+Shift+X", onClick: () => selectLeftTab("extensions") },
+      { kind: "sep" },
+      { kind: "item", label: "AI Chat", shortcut: keybindings.toggleAi, onClick: () => setRightAiOpen(!rightAiOpen) },
       {
         kind: "item",
         label: "Problems",
@@ -210,21 +337,36 @@ export function TitleBar({
           setBottomTab("eslint");
         },
       },
-      { kind: "item", label: "AI Agent Panel", shortcut: "Ctrl+L", onClick: () => setRightAiOpen(!rightAiOpen) },
+      {
+        kind: "item",
+        label: "Tools / Output",
+        shortcut: "Ctrl+Shift+U",
+        onClick: () => {
+          setBottomOpen(true);
+          setBottomTab("devtools");
+        },
+      },
+      { kind: "item", label: "Terminal", shortcut: keybindings.toggleTerminal, onClick: () => setBottomOpen(!bottomOpen) },
       { kind: "sep" },
-      { kind: "item", label: "Toggle Word Wrap", shortcut: "Alt+Z", onClick: toggleWordWrap },
+      { kind: "item", label: "Word Wrap", shortcut: "Alt+Z", checked: wordWrap, onClick: toggleWordWrap },
       { kind: "item", label: "Toggle Fullscreen", shortcut: "F11", onClick: onToggleFullscreen },
     ],
     Go: [
-      { kind: "item", label: "Go to File…", shortcut: "Ctrl+P", onClick: () => setPaletteOpen(true, "") },
-      { kind: "item", label: "Go to Symbol…", shortcut: "Ctrl+Shift+O", onClick: () => setPaletteOpen(true, "@") },
-      { kind: "item", label: "Go to Line…", shortcut: "Ctrl+G", onClick: () => setPaletteOpen(true, ":") },
+      { kind: "item", label: "Back", shortcut: "Alt+Left", onClick: goBack },
+      { kind: "item", label: "Forward", shortcut: "Alt+Right", onClick: goForward },
+      { kind: "sep" },
+      { kind: "item", label: "Go to File…", shortcut: keybindings.commandPalette, onClick: () => setPaletteOpen(true, "") },
+      { kind: "item", label: "Go to Symbol in Editor…", shortcut: "Ctrl+Shift+O", onClick: () => setPaletteOpen(true, "@") },
+      { kind: "item", label: "Go to Line/Column…", shortcut: "Ctrl+G", onClick: () => setPaletteOpen(true, ":") },
+      { kind: "sep" },
+      { kind: "item", label: "Next Problem", shortcut: "F8", onClick: () => runEditorCmd(nextDiagnostic) },
+      { kind: "item", label: "Previous Problem", shortcut: "Shift+F8", onClick: () => runEditorCmd(previousDiagnostic) },
     ],
     Run: [
       {
         kind: "item",
         label: primaryTask ? `Run ${primaryTask.label}` : "Run Workspace Task",
-        shortcut: "F5",
+        shortcut: keybindings.runTask,
         onClick: () => runDetectedTask(primaryTask ?? undefined),
       },
       { kind: "item", label: "Run ESLint Scan", onClick: () => void runEslintScan() },
@@ -233,22 +375,36 @@ export function TitleBar({
       {
         kind: "item",
         label: "New Terminal",
+        shortcut: "Ctrl+Shift+`",
         onClick: () => {
           addTerminal();
           setBottomOpen(true);
+          setBottomTab("terminal");
         },
       },
-      { kind: "item", label: "Toggle Terminal", shortcut: "Ctrl+`", onClick: () => setBottomOpen(!bottomOpen) },
+      { kind: "sep" },
+      {
+        kind: "item",
+        label: "Run Build Task…",
+        shortcut: "Ctrl+Shift+B",
+        onClick: () => runDetectedTask(primaryTask ?? undefined),
+      },
+      { kind: "item", label: "Run Active File", onClick: runActiveFileInTerminal },
+      { kind: "item", label: "Run Selected Text", onClick: runSelectedTextInTerminal },
+      { kind: "sep" },
+      { kind: "item", label: "Toggle Terminal", shortcut: keybindings.toggleTerminal, onClick: () => setBottomOpen(!bottomOpen) },
     ],
     Help: [
       { kind: "item", label: "Setup & VS Code Import", onClick: () => setSetupOpen(true) },
       { kind: "item", label: "Settings & Shortcuts", onClick: () => setAppearanceOpen(true) },
+      { kind: "item", label: "Check for Updates…", onClick: () => void checkUpdates(false) },
     ],
   };
 
   return (
     <header
       data-tauri-drag-region
+      data-tour="titlebar"
       onMouseDown={onDragStart}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
@@ -270,19 +426,15 @@ export function TitleBar({
         <div ref={menuBarRef} className="hidden lg:flex items-center gap-0.5 relative shrink-0">
           {Object.keys(menus).map((name) => {
             const isOpen = openMenu === name;
-            const secondary = ["Selection", "View", "Go", "Run"].includes(name);
             return (
-              <div
-                key={name}
-                className={secondary ? "relative hidden 2xl:block" : "relative"}
-              >
+              <div key={name} className="relative">
                 <button
                   type="button"
                   onClick={() => setOpenMenu(isOpen ? null : name)}
                   onMouseEnter={() => {
                     if (openMenu && openMenu !== name) setOpenMenu(name);
                   }}
-                  className="pressable h-7 px-2.5 rounded-md text-[12px] cursor-pointer hover:bg-[var(--hover)]"
+                  className="pressable h-7 px-2 rounded-md text-[12px] cursor-pointer hover:bg-[var(--hover)]"
                   style={{
                     background: isOpen ? "var(--pressed)" : "transparent",
                     color: isOpen ? "var(--text-primary)" : "var(--text-secondary)",
@@ -326,7 +478,14 @@ export function TitleBar({
                             className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between gap-3 text-[12px] hover:bg-[var(--hover)] cursor-pointer text-left"
                             style={{ color: "var(--text-primary)" }}
                           >
-                            <span className="truncate">{entry.label}</span>
+                            <span className="flex items-center gap-1.5 truncate">
+                              {entry.checked !== undefined && (
+                                <span className="w-3.5 inline-flex items-center justify-center shrink-0">
+                                  {entry.checked ? <Check size={12} weight="bold" style={{ color: "var(--accent)" }} /> : null}
+                                </span>
+                              )}
+                              <span className="truncate">{entry.label}</span>
+                            </span>
                             {entry.shortcut && (
                               <span className="mono-font text-[10px] shrink-0" style={{ color: "var(--text-muted)" }}>
                                 {entry.shortcut}
@@ -365,6 +524,7 @@ export function TitleBar({
       {/* Center: Command Search Trigger Pill (Ctrl+P) */}
       <motion.button
         type="button"
+        data-tour="command"
         whileTap={{ scale: 0.995 }}
         transition={spring.snappy}
         onClick={() => setPaletteOpen(true)}
@@ -380,29 +540,194 @@ export function TitleBar({
           <MagnifyingGlass size={13} weight="bold" className="shrink-0" />
           <span className="truncate">Search files or commands</span>
         </span>
-        <kbd className="keycap shrink-0">Ctrl+P</kbd>
+        <kbd className="keycap shrink-0">{keybindings.commandPalette}</kbd>
       </motion.button>
 
       {/* Right: Run (F5), AI Model Pill, Eco Mode, Panel & Window Controls */}
       <div className="flex items-center gap-1 shrink-0">
-        {primaryTask && (
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.96 }}
-            onClick={() => runDetectedTask(primaryTask)}
-            title={`Run ${primaryTask.label} (F5)`}
-            className="pressable h-7 px-2.5 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium hover:bg-[var(--accent-soft)] cursor-pointer"
+        <div ref={taskMenuRef} className="relative flex items-center">
+          <div
+            className="h-7 rounded-lg border flex items-center overflow-hidden"
             style={{
               borderColor: "var(--accent-border)",
               background: "var(--accent-soft)",
               color: "var(--accent)",
             }}
           >
-            <Play size={12} weight="fill" />
-            <span className="hidden sm:inline">{primaryTask.label}</span>
-          </motion.button>
-        )}
+            <button
+              type="button"
+              onClick={() => (primaryTask ? runDetectedTask(primaryTask) : setTaskMenuOpen(true))}
+              title={primaryTask ? `Run ${primaryTask.label} (${keybindings.runTask})` : "Configure run command"}
+              className="h-full px-2.5 flex items-center gap-1.5 text-[11px] font-medium hover:bg-white/10 cursor-pointer"
+            >
+              <Play size={12} weight="fill" />
+              <span className="hidden sm:inline max-w-28 truncate">
+                {primaryTask ? primaryTask.label : "Run"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTaskMenuOpen((v) => !v)}
+              title="Select or add run command"
+              aria-label="Select run command"
+              className="h-full px-1.5 border-l flex items-center justify-center hover:bg-white/10 cursor-pointer"
+              style={{ borderColor: "var(--accent-border)" }}
+            >
+              <CaretDown size={11} weight="bold" />
+            </button>
+          </div>
+
+          <AnimatePresence>
+            {taskMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -6, scale: 0.97, filter: "blur(6px)" }}
+                animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+                exit={{ opacity: 0, y: -4, scale: 0.98, filter: "blur(4px)" }}
+                transition={spring.smooth}
+                className="absolute right-0 top-8 w-72 rounded-xl border p-2 z-50 space-y-2"
+                style={{
+                  transformOrigin: "top right",
+                  background: "var(--region-float)",
+                  backdropFilter: "blur(28px) saturate(180%)",
+                  WebkitBackdropFilter: "blur(28px) saturate(180%)",
+                  borderColor: "var(--line-strong)",
+                  boxShadow: "var(--shadow-float)",
+                }}
+              >
+                <div className="px-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em]" style={{ color: "var(--text-muted)" }}>
+                  Run Commands
+                </div>
+
+                {allTasks.length === 0 ? (
+                  <div className="px-2 py-1.5 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                    No package.json or Cargo tasks detected. Add one below.
+                  </div>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto space-y-0.5">
+                    {allTasks.map((task) => {
+                      const isCurrent = primaryTask?.id === task.id;
+                      const shortcut = task.source === "custom" ? (task as CustomTask).shortcut : undefined;
+                      return (
+                        <div
+                          key={task.id}
+                          className="flex items-center gap-1 rounded-lg hover:bg-[var(--hover)] pr-1"
+                          style={{
+                            background: isCurrent ? "var(--accent-soft)" : undefined,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              runDetectedTask(task);
+                              setTaskMenuOpen(false);
+                            }}
+                            className="flex-1 h-7 px-2 flex items-center justify-between gap-2 text-[12px] text-left cursor-pointer min-w-0"
+                            style={{ color: isCurrent ? "var(--accent)" : "var(--text-primary)" }}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <Play size={11} weight="fill" className="shrink-0 opacity-75" />
+                              <span className="truncate">{task.label}</span>
+                            </span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              {shortcut && (
+                                <span className="mono-font text-[10px] px-1 py-0.5 rounded border" style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}>
+                                  {shortcut}
+                                </span>
+                              )}
+                              <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                                {task.source}
+                              </span>
+                            </span>
+                          </button>
+                          {task.source === "custom" && (
+                            <button
+                              type="button"
+                              onClick={() => removeCustomTask(task.id)}
+                              title="Remove custom command"
+                              className="w-6 h-6 rounded flex items-center justify-center hover:bg-white/10 cursor-pointer shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <Trash size={12} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newTaskCmd.trim()) return;
+                    addCustomTask(newTaskLabel, newTaskCmd, newTaskShortcut);
+                    setNewTaskLabel("");
+                    setNewTaskCmd("");
+                    setNewTaskShortcut("");
+                  }}
+                  className="pt-2 border-t space-y-1.5"
+                  style={{ borderColor: "var(--line)" }}
+                >
+                  <div className="px-0.5 text-[10.5px] font-semibold uppercase tracking-[0.1em]" style={{ color: "var(--text-muted)" }}>
+                    Add Custom Command
+                  </div>
+                  <input
+                    value={newTaskLabel}
+                    onChange={(e) => setNewTaskLabel(e.target.value)}
+                    placeholder="Label (e.g. Start API)"
+                    className="w-full h-7 px-2 rounded-md text-[11.5px] border outline-none"
+                    style={{
+                      borderColor: "var(--line)",
+                      background: "var(--surface-base)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <input
+                    value={newTaskCmd}
+                    onChange={(e) => setNewTaskCmd(e.target.value)}
+                    placeholder="Command (e.g. pnpm start)"
+                    className="w-full h-7 px-2 rounded-md text-[11.5px] mono-font border outline-none"
+                    style={{
+                      borderColor: "var(--line)",
+                      background: "var(--surface-base)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={newTaskShortcut}
+                      readOnly
+                      onKeyDown={(e) => {
+                        e.preventDefault();
+                        if (e.key === "Backspace" || e.key === "Delete") {
+                          setNewTaskShortcut("");
+                          return;
+                        }
+                        const captured = captureBinding(e.nativeEvent);
+                        if (captured) setNewTaskShortcut(captured);
+                      }}
+                      placeholder="Shortcut (press keys)"
+                      className="flex-1 h-7 px-2 rounded-md text-[11px] mono-font border outline-none cursor-pointer"
+                      style={{
+                        borderColor: "var(--line)",
+                        background: "var(--surface-base)",
+                        color: "var(--text-secondary)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="h-7 px-2.5 rounded-md text-[11.5px] font-medium flex items-center gap-1 cursor-pointer"
+                      style={{ background: "var(--accent)", color: "#ffffff" }}
+                    >
+                      <Plus size={12} weight="bold" />
+                      Add
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
         <motion.button
           type="button"
@@ -461,7 +786,7 @@ export function TitleBar({
         <HeaderIconBtn
           active={leftBarOpen}
           onClick={() => setLeftBarOpen(!leftBarOpen)}
-          title="Toggle Explorer (Ctrl+B)"
+          title={`Toggle Explorer (${keybindings.toggleExplorer})`}
         >
           <SidebarSimple size={15} weight={leftBarOpen ? "duotone" : "regular"} />
         </HeaderIconBtn>
@@ -469,7 +794,7 @@ export function TitleBar({
         <HeaderIconBtn
           active={bottomOpen}
           onClick={() => setBottomOpen(!bottomOpen)}
-          title="Toggle Terminal (Ctrl+`)"
+          title={`Toggle Terminal (${keybindings.toggleTerminal})`}
         >
           <TerminalWindow size={15} weight={bottomOpen ? "duotone" : "regular"} />
         </HeaderIconBtn>
@@ -477,7 +802,7 @@ export function TitleBar({
         <HeaderIconBtn
           active={rightAiOpen}
           onClick={() => setRightAiOpen(!rightAiOpen)}
-          title="Toggle AI Panel (Ctrl+L)"
+          title={`Toggle AI Panel (${keybindings.toggleAi})`}
         >
           <SidebarSimple size={15} weight={rightAiOpen ? "duotone" : "regular"} className="scale-x-[-1]" />
         </HeaderIconBtn>

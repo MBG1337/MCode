@@ -56,10 +56,23 @@ export function ImageViewerPane({ filePath, fileName }: ImageViewerPaneProps) {
           [data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer],
           { type: getImageMime(fileName) }
         );
-        createdUrl = URL.createObjectURL(blob);
-        setBytes(data.byteLength);
-        setObjectUrl(createdUrl);
-        setLoading(false);
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (cancelled) return;
+          if (typeof reader.result === "string") {
+            setBytes(data.byteLength);
+            setObjectUrl(reader.result);
+            setLoading(false);
+          }
+        };
+        reader.onerror = () => {
+          if (cancelled) return;
+          createdUrl = URL.createObjectURL(blob);
+          setBytes(data.byteLength);
+          setObjectUrl(createdUrl);
+          setLoading(false);
+        };
+        reader.readAsDataURL(blob);
       })
       .catch((err) => {
         if (cancelled) return;

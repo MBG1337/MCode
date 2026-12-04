@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { Columns2, FileCode2, GitCompare, Globe, Save, X } from "lucide-react";
 import { spring } from "../lib/motion";
@@ -70,6 +70,20 @@ export function CenterWorkbench() {
     Boolean(detectedPreviewUrl) ||
     isHtmlPreviewFile(activeFile?.name);
 
+  // Editing markup is the other clear preview signal: open the live pane once
+  // per HTML file. Closing it stays closed even after switching away and back.
+  const autoPreviewedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const path = activeFile?.path;
+    if (!path || !isHtmlPreviewFile(activeFile?.name)) return;
+    if (autoPreviewedRef.current.has(path)) return;
+    autoPreviewedRef.current.add(path);
+    if (!splitPreview && !previewTabOpen) {
+      onToggleSplitPreview();
+    }
+    // Intentionally keyed on the file only so a manual close is respected.
+  }, [activeFile?.path]);
+
   const isDirty = activeFile?.isDirty ?? false;
   const relBreadcrumb = activeFile
     ? activeFile.path
@@ -126,6 +140,7 @@ export function CenterWorkbench() {
 
   return (
     <main
+      data-tour="editor"
       className="flex-1 min-w-0 h-full flex flex-col overflow-hidden"
       style={{ background: "var(--surface-base)" }}
       onKeyDown={(e) => {
@@ -137,6 +152,7 @@ export function CenterWorkbench() {
     >
       {/* Editor tab bar */}
       <div
+        data-tour="editor-tabs"
         className="h-10 border-b flex items-center justify-between gap-2 shrink-0 px-1.5"
         style={{
           background: "var(--surface-base)",

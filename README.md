@@ -46,8 +46,8 @@ It is made for web developers who want an editor, terminal, Git, and live websit
 
 Download the latest Windows installer from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/latest)**:
 
-- **`MCode_0.5.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
-- **`MCode_0.5.0_x64_en-US.msi`** — Windows MSI installer
+- **`MCode_1.0.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
+- **`MCode_1.0.0_x64_en-US.msi`** — Windows MSI installer
 
 **Needs:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2.
 

@@ -1,412 +1,1143 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { Bot, Check, Cpu, Download, Layers, LogIn, Radio, RefreshCw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bot,
+  Check,
+  Command,
+  FolderOpen,
+  Keyboard,
+  Palette,
+  PanelLeft,
+  PanelsTopLeft,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
 import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
-import { useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
 import { importVscodeSettings } from "../types/tauri";
-import type { VsCodeImportData } from "../types/workspace";
+import type {
+  AnimationLevel,
+  AppearanceConfig,
+  DensityMode,
+} from "../types/workspace";
+import { KeybindingEditor } from "./KeybindingEditor";
+
+type TourStepId =
+  | "welcome"
+  | "theme"
+  | "shortcuts"
+  | "explorer"
+  | "command"
+  | "editor"
+  | "ai"
+  | "terminal"
+  | "finish";
+
+type Placement = "auto" | "right" | "left" | "above" | "below";
+
+interface TourStep {
+  id: TourStepId;
+  eyebrow: string;
+  title: string;
+  description: string;
+  icon: typeof Sparkles;
+  target?: string;
+  /** Narrow viewports spotlight the activity rail so the card still fits. */
+  narrowTarget?: string;
+  narrowPlacement?: Placement;
+  /** Width (px) below which the narrow target is used. */
+  narrowBelow?: number;
+  placement?: Placement;
+  wide?: boolean;
+  dim?: "soft" | "normal";
+}
+
+const STEPS: TourStep[] = [
+  {
+    id: "welcome",
+    eyebrow: "Welcome",
+    title: "Make MCode yours in about a minute.",
+    description:
+      "A quick walkthrough of the parts that matter. Pick a look, set your shortcuts, then meet the workspace. You can leave at any time.",
+    icon: Sparkles,
+  },
+  {
+    id: "theme",
+    eyebrow: "Appearance",
+    title: "Pick the surface you want to live in.",
+    description:
+      "Themes, accent, density and motion apply live — the window behind this card updates as you choose.",
+    icon: Palette,
+    wide: true,
+    dim: "soft",
+  },
+  {
+    id: "shortcuts",
+    eyebrow: "Keyboard",
+    title: "Make the keys yours.",
+    description:
+      "Click any shortcut and press a new combination. These bindings drive the whole app and are saved on this machine.",
+    icon: Keyboard,
+    wide: true,
+  },
+  {
+    id: "explorer",
+    eyebrow: "Workspace",
+    title: "Everything about the project, one rail away.",
+    description:
+      "Folders, search, source control, extensions and themes share this panel. One shortcut toggles it whenever you need it.",
+    icon: PanelLeft,
+    target: '[data-tour="explorer"]',
+    narrowTarget: '[data-tour="explorer-rail"]',
+    placement: "right",
+  },
+  {
+    id: "command",
+    eyebrow: "Command palette",
+    title: "One keystroke to anything.",
+    description:
+      "Files, commands, symbols and settings all live behind one shortcut. Type a colon for line jumps or an @ for symbols.",
+    icon: Command,
+    target: '[data-tour="command"]',
+    narrowTarget: '[data-tour="titlebar"]',
+    narrowPlacement: "below",
+    placement: "below",
+  },
+  {
+    id: "editor",
+    eyebrow: "Editor",
+    title: "A real editor, with a preview that knows when to appear.",
+    description:
+      "Open an HTML file and the live preview opens beside it. Start a dev server and MCode catches the localhost URL from the terminal automatically.",
+    icon: PanelsTopLeft,
+    target: '[data-tour="editor-tabs"]',
+    placement: "below",
+  },
+  {
+    id: "ai",
+    eyebrow: "AI panel",
+    title: "An agent that can see the workspace.",
+    description:
+      "Chat with your coding agent here. It reads the active file and project context, and can sign in to the CLI tools you already use.",
+    icon: Bot,
+    target: '[data-tour="ai"]',
+    narrowTarget: '[data-tour="ai-rail"]',
+    narrowBelow: 840,
+    placement: "left",
+  },
+  {
+    id: "terminal",
+    eyebrow: "Terminal",
+    title: "Run it without leaving the window.",
+    description:
+      "The integrated terminal watches for localhost URLs. When your dev server prints one, the preview docks beside the editor on its own.",
+    icon: Terminal,
+    target: '[data-tour="terminal"]',
+    narrowTarget: '[data-tour="terminal-rail"]',
+    placement: "above",
+  },
+  {
+    id: "finish",
+    eyebrow: "Ready",
+    title: "You're set. Let's open something.",
+    description:
+      "Your appearance and shortcuts are saved. You can reopen this tour any time from Help → Setup & VS Code Import.",
+    icon: Check,
+  },
+];
+
+const ACCENTS = [
+  "#0277eb",
+  "#818cf8",
+  "#5b9bd5",
+  "#93b4d9",
+  "#38bdf8",
+  "#4cc38a",
+  "#e5954b",
+  "#ededed",
+];
+
+const DENSITIES: { value: DensityMode; label: string }[] = [
+  { value: "compact", label: "Compact" },
+  { value: "comfortable", label: "Comfortable" },
+  { value: "spacious", label: "Spacious" },
+];
+
+const MOTION_LEVELS: { value: AnimationLevel; label: string }[] = [
+  { value: "full", label: "Full" },
+  { value: "reduced", label: "Reduced" },
+  { value: "off", label: "Off" },
+];
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface Size {
+  w: number;
+  h: number;
+}
+
+function contrastOnHex(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#ffffff";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? "#0a0d13" : "#ffffff";
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function usesNarrowTarget(step: TourStep, width: number): boolean {
+  return Boolean(step.narrowTarget) && width < (step.narrowBelow ?? 720);
+}
+
+function placeCard(
+  rect: Rect | null,
+  card: Size,
+  viewport: Size,
+  placement: Placement = "auto"
+): { x: number; y: number } {
+  const margin = 16;
+  const gap = 20;
+  const topInset = 56;
+
+  if (!rect) {
+    return {
+      x: Math.max(margin, (viewport.w - card.w) / 2),
+      y:
+        topInset +
+        Math.max(8, (viewport.h - topInset - card.h) / 2),
+    };
+  }
+
+  const centeredX = clamp(
+    rect.x + rect.w / 2 - card.w / 2,
+    margin,
+    viewport.w - card.w - margin
+  );
+  const centeredY = clamp(
+    rect.y + rect.h / 2 - card.h / 2,
+    margin,
+    viewport.h - card.h - margin
+  );
+
+  let x = centeredX;
+  let y = centeredY;
+
+  if (placement === "right") {
+    const rightSpace = viewport.w - (rect.x + rect.w + gap + margin);
+    const leftSpace = rect.x - gap - margin;
+    x =
+      rightSpace >= card.w || rightSpace >= leftSpace
+        ? clamp(rect.x + rect.w + gap, margin, viewport.w - card.w - margin)
+        : clamp(rect.x - gap - card.w, margin, viewport.w - card.w - margin);
+    y = centeredY;
+  } else if (placement === "left") {
+    const leftSpace = rect.x - gap - margin;
+    const rightSpace = viewport.w - (rect.x + rect.w + gap + margin);
+    x =
+      leftSpace >= card.w || leftSpace >= rightSpace
+        ? clamp(rect.x - gap - card.w, margin, viewport.w - card.w - margin)
+        : clamp(rect.x + rect.w + gap, margin, viewport.w - card.w - margin);
+    y = centeredY;
+  } else if (placement === "below") {
+    const belowSpace = viewport.h - (rect.y + rect.h + gap + margin);
+    const aboveSpace = rect.y - topInset - gap;
+    x = centeredX;
+    y =
+      belowSpace >= card.h || belowSpace >= aboveSpace
+        ? clamp(rect.y + rect.h + gap, topInset, viewport.h - card.h - margin)
+        : clamp(rect.y - gap - card.h, topInset, viewport.h - card.h - margin);
+  } else if (placement === "above") {
+    const aboveSpace = rect.y - topInset - gap;
+    const belowSpace = viewport.h - (rect.y + rect.h + gap + margin);
+    x = centeredX;
+    y =
+      aboveSpace >= card.h || aboveSpace >= belowSpace
+        ? clamp(rect.y - gap - card.h, topInset, viewport.h - card.h - margin)
+        : clamp(rect.y + rect.h + gap, topInset, viewport.h - card.h - margin);
+  }
+
+  return {
+    x,
+    y: clamp(y, topInset, viewport.h - card.h - margin),
+  };
+}
 
 export function SetupWizard() {
   const open = useIdeStore((s) => s.setupOpen);
   const completeSetup = useIdeStore((s) => s.completeSetup);
+  const addProject = useIdeStore((s) => s.addProject);
   const appearance = useIdeStore((s) => s.appearance);
   const ecoMode = useIdeStore((s) => s.ecoMode);
+  const keybindings = useIdeStore((s) => s.keybindings);
   const setAppearance = useIdeStore((s) => s.setAppearance);
   const setLowEndMode = useIdeStore((s) => s.setLowEndMode);
-  const rpcConfig = useIdeStore((s) => s.rpcConfig);
-  const setRpcConfig = useIdeStore((s) => s.setRpcConfig);
-
-  const agentStatuses = useAiStore((s) => s.agentStatuses);
-  const refreshAgentStatuses = useAiStore((s) => s.refreshAgentStatuses);
-  const signInAgent = useAiStore((s) => s.signInAgent);
-  const installAgent = useAiStore((s) => s.installAgent);
+  const [vscodeStatus, setVscodeStatus] = useState<string | null>(null);
 
   const [step, setStep] = useState(0);
-  const [vscData, setVscData] = useState<VsCodeImportData | null>(null);
-  const [vscLoading, setVscLoading] = useState(false);
-  const [vscImported, setVscImported] = useState(false);
+  const [rect, setRect] = useState<Rect | null>(null);
+  const [viewport, setViewport] = useState<Size>(() => ({
+    w: typeof window === "undefined" ? 1280 : window.innerWidth,
+    h: typeof window === "undefined" ? 800 : window.innerHeight,
+  }));
+  const [cardSize, setCardSize] = useState<Size>({ w: 560, h: 440 });
+
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const initialPanels = useRef({ left: false, right: false, bottom: false });
+  const wasOpen = useRef(false);
+
+  // Remember the panel layout from the moment the tour opens so closing the
+  // tour (finish or skip) puts the workspace back exactly as it was.
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      const store = useIdeStore.getState();
+      initialPanels.current = {
+        left: store.leftBarOpen,
+        right: store.rightAiOpen,
+        bottom: store.bottomOpen,
+      };
+      setStep(0);
+    }
+    wasOpen.current = open;
+  }, [open]);
+
+  const stepDef = STEPS[step];
+  const StepIcon = stepDef.icon;
+  const isLast = step === STEPS.length - 1;
+
+  const finish = () => {
+    const store = useIdeStore.getState();
+    store.setLeftBarOpen(initialPanels.current.left);
+    store.setRightAiOpen(initialPanels.current.right);
+    store.setBottomOpen(initialPanels.current.bottom);
+    completeSetup();
+  };
+
+  // Open the panel a step talks about, then keep re-measuring while its
+  // spring-driven width/height settles.
+  useEffect(() => {
+    const store = useIdeStore.getState();
+    if (stepDef.id === "explorer") {
+      store.setLeftBarOpen(true);
+      store.setLeftBarTab("explorer");
+    } else if (stepDef.id === "ai") {
+      store.setRightAiOpen(true);
+    } else if (stepDef.id === "terminal") {
+      store.setBottomOpen(true);
+      store.setBottomTab("terminal");
+    }
+  }, [stepDef]);
+
+  useEffect(() => {
+    const measure = () => {
+      const target = usesNarrowTarget(stepDef, window.innerWidth)
+        ? stepDef.narrowTarget ?? stepDef.target
+        : stepDef.target;
+      if (!target) {
+        setRect(null);
+        return;
+      }
+      const el = document.querySelector(target);
+      if (!el) {
+        setRect(null);
+        return;
+      }
+      const box = el.getBoundingClientRect();
+      setRect({
+        x: box.left - 8,
+        y: box.top - 8,
+        w: box.width + 16,
+        h: box.height + 16,
+      });
+    };
+
+    measure();
+    const timers = [40, 120, 240, 420, 640, 900].map((ms) =>
+      window.setTimeout(measure, ms)
+    );
+    window.addEventListener("resize", measure);
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      window.removeEventListener("resize", measure);
+    };
+  }, [stepDef]);
+
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const update = () =>
+      setCardSize({ w: el.offsetWidth, h: el.offsetHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [step]);
+
+  const cardPosition = useMemo(() => {
+    const placement = usesNarrowTarget(stepDef, viewport.w)
+      ? stepDef.narrowPlacement ?? "right"
+      : stepDef.placement;
+    return placeCard(rect, cardSize, viewport, placement);
+  }, [rect, cardSize, viewport, stepDef]);
+
+  useEffect(() => {
+    if (open) dialogRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finish();
+        return;
+      }
+      const target = event.target;
+      if (event.key === "Tab") {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        const inside = active ? dialog.contains(active) : false;
+        if (event.shiftKey) {
+          if (!inside || active === dialog || active === first) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!inside || active === dialog || active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+      if (
+        target instanceof HTMLElement &&
+        target.closest("button, input, textarea, select, [contenteditable='true']")
+      ) {
+        return;
+      }
+      if (event.key === "Enter" || event.key === "ArrowRight") {
+        event.preventDefault();
+        setStep((value) => Math.min(value + 1, STEPS.length - 1));
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setStep((value) => Math.max(value - 1, 0));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   if (!open) return null;
 
-  const scanVsCode = async () => {
-    setVscLoading(true);
-    try {
-      const data = await importVscodeSettings();
-      setVscData(data);
-    } finally {
-      setVscLoading(false);
-    }
+  const patchAppearance = (patch: Partial<AppearanceConfig>) => {
+    setAppearance({ ...appearance, ...patch });
   };
 
-  const applyVsCodeImport = () => {
-    if (!vscData) return;
-    const basePreset = vscData.isLightTheme
-      ? APPEARANCE_PRESETS.find((p) => p.id === "paper-light")?.config ?? appearance
-      : APPEARANCE_PRESETS.find((p) => p.id === "obsidian-ink")?.config ?? appearance;
-
+  const applyPreset = (presetId: string) => {
+    const preset = APPEARANCE_PRESETS.find((item) => item.id === presetId);
+    if (!preset) return;
     setAppearance({
-      ...basePreset,
+      ...preset.config,
+      uiFontSize: appearance.uiFontSize,
+      editorFontSize: appearance.editorFontSize,
+      density: appearance.density,
+      animationLevel: appearance.animationLevel,
       liquidGlass: appearance.liquidGlass,
-      editorFontSize: vscData.fontSize ?? appearance.editorFontSize,
+      glassBlur: appearance.glassBlur,
     });
-    setVscImported(true);
   };
 
-  const steps = ["Mode", "VS Code", "Agents", "Discord RPC"];
+  const dimStrength = stepDef.dim === "soft" ? 0.46 : 0.79;
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[3px]"
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="setup-tour-title"
+      ref={dialogRef}
+      tabIndex={-1}
+      style={{ outline: "none" }}
+      className="fixed inset-0 z-[80] overflow-hidden select-none"
     >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.965, y: 12, filter: "blur(8px)" }}
-        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
-        exit={{ opacity: 0, scale: 0.97, y: 8, filter: "blur(6px)" }}
-        transition={spring.gentle}
-        className="mcode-glass-palette w-full max-w-2xl overflow-hidden flex flex-col"
-      >
-        {/* Header */}
-        <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--line)" }}
+      {/* Scrim: a floating hole for spotlight steps, a full wash otherwise. */}
+      {rect ? (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute top-0 left-0 rounded-[20px]"
+          initial={false}
+          animate={{ x: rect.x, y: rect.y, width: rect.w, height: rect.h }}
+          transition={spring.smooth}
+          style={{
+            border: "1px solid var(--accent-border)",
+            boxShadow: `0 0 0 9999px rgba(3, 6, 11, ${dimStrength}), 0 0 42px -6px color-mix(in srgb, var(--accent) 42%, transparent)`,
+            background: "transparent",
+          }}
+        />
+      ) : (
+        <motion.div
+          aria-hidden
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          className="pointer-events-none absolute inset-0"
+          style={{ background: `rgba(3, 6, 11, ${dimStrength})` }}
+        />
+      )}
+
+      {/* Floating escape hatch (top-right, clear of the TitleBar's MCode logo) */}
+      <div className="pointer-events-none absolute top-0 left-0 right-0 z-[2] flex items-center justify-end px-5 pt-14">
+        <button
+          type="button"
+          onClick={finish}
+          className="pointer-events-auto pressable h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-[11.5px] cursor-pointer"
+          style={{ color: "rgba(244,246,250,0.82)", background: "rgba(255,255,255,0.09)" }}
         >
-          <div>
-            <h2 className="text-[15px] font-semibold">Welcome to MCode</h2>
-            <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
-              Set up your workspace preferences.
+          <span>Skip setup</span>
+          <X className="w-3.5 h-3.5" strokeWidth={1.7} />
+        </button>
+      </div>
+
+      {/* The card sits above the scrim and moves toward each feature. */}
+      <motion.div
+        className="absolute top-0 left-0 z-[3]"
+        initial={false}
+        animate={{ x: cardPosition.x, y: cardPosition.y }}
+        transition={spring.smooth}
+        style={{
+          width:
+            viewport.w < 720 && stepDef.narrowTarget
+              ? "min(410px, calc(100vw - 96px))"
+              : stepDef.wide
+              ? "min(760px, calc(100vw - 32px))"
+              : "min(430px, calc(100vw - 32px))",
+        }}
+      >
+        <motion.div
+          key={stepDef.id}
+          ref={cardRef}
+          initial={{ opacity: 0, y: 10, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={spring.smooth}
+          className="mcode-glass-palette flex flex-col overflow-hidden"
+          style={{ maxHeight: "calc(100vh - 72px)" }}
+        >
+          {/* Header */}
+          <div
+            className="px-5 pt-4 pb-3.5 border-b shrink-0"
+            style={{ borderColor: "var(--line)" }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent)",
+                    boxShadow:
+                      "inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent)",
+                  }}
+                >
+                  <StepIcon className="w-3.5 h-3.5" strokeWidth={1.7} />
+                </span>
+                <span
+                  className="text-[10.5px] font-semibold uppercase tracking-[0.12em]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {stepDef.eyebrow}
+                </span>
+              </div>
+              <span
+                className="mono-font text-[10.5px] tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {String(step + 1).padStart(2, "0")} / {String(STEPS.length).padStart(2, "0")}
+              </span>
+            </div>
+            <h2
+              id="setup-tour-title"
+              className="mt-3 text-[19px] leading-[1.2] font-semibold tracking-[-0.015em]"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {stepDef.title}
+            </h2>
+            <p
+              className="mt-1.5 text-[12.5px] leading-[1.55]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {stepDef.description}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={completeSetup}
-            title="Skip setup"
-            className="w-8 h-8 rounded-md flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
+
+          {/* Step body */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <AnimatePresence initial={false} mode="wait">
+              <motion.div
+                key={stepDef.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {stepDef.id === "welcome" && <WelcomeBody />}
+                {stepDef.id === "theme" && (
+                  <ThemeBody
+                    appearance={appearance}
+                    ecoMode={ecoMode}
+                    vscodeStatus={vscodeStatus}
+                    onToggleEco={(v) => void setLowEndMode(v)}
+                    onImportVscode={() => {
+                      void importVscodeSettings()
+                        .then((data) => {
+                          if (data.fontSize) {
+                            patchAppearance({ editorFontSize: data.fontSize });
+                          }
+                          const extCount = data.extensions?.length ?? 0;
+                          setVscodeStatus(
+                            data.found
+                              ? `Imported ${data.colorTheme ? `"${data.colorTheme}"` : "settings"}${extCount ? ` · ${extCount} extensions found` : ""}`
+                              : "No VS Code config found on this machine."
+                          );
+                        })
+                        .catch(() => setVscodeStatus("Could not read VS Code settings."));
+                    }}
+                    applyPreset={applyPreset}
+                    patchAppearance={patchAppearance}
+                  />
+                )}
+                {stepDef.id === "shortcuts" && (
+                  <div className="space-y-2">
+                    <KeybindingEditor compact />
+                    <p className="text-[11px] leading-4" style={{ color: "var(--text-muted)" }}>
+                      More keybindings live in Settings → Keybindings ({keybindings.openSettings}).
+                    </p>
+                  </div>
+                )}
+                {stepDef.id === "explorer" && (
+                  <FeatureNotes
+                    notes={[
+                      `${keybindings.toggleExplorer} toggles the rail without losing your place`,
+                      "Search, Git and Extensions are tabs in the same panel",
+                      "Resize the divider to give long paths more room",
+                    ]}
+                  />
+                )}
+                {stepDef.id === "command" && (
+                  <FeatureNotes
+                    notes={[
+                      `${keybindings.commandPalette} opens files, ${keybindings.commandActions} runs commands`,
+                      "Type @ to jump to a symbol, : to a line",
+                      "Everything is keyboard-first",
+                    ]}
+                  />
+                )}
+                {stepDef.id === "editor" && (
+                  <FeatureNotes
+                    notes={[
+                      "HTML files open the preview beside the editor",
+                      "Dev-server URLs printed in the terminal dock it too",
+                      "Close the preview once and it stays closed for that file",
+                    ]}
+                  />
+                )}
+                {stepDef.id === "ai" && (
+                  <FeatureNotes
+                    notes={[
+                      `${keybindings.toggleAi} toggles the panel`,
+                      "The agent reads the active file and project",
+                      "Use the provider pill to switch agents",
+                    ]}
+                  />
+                )}
+                {stepDef.id === "terminal" && (
+                  <FeatureNotes
+                    notes={[
+                      `${keybindings.toggleTerminal} toggles the integrated terminal`,
+                      "Localhost URLs are detected and normalized",
+                      "The preview updates without stealing focus",
+                    ]}
+                  />
+                )}
+                {stepDef.id === "finish" && <FinishBody />}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Footer */}
+          <div
+            className="shrink-0 px-4 py-3 border-t flex items-center justify-between gap-2"
+            style={{ borderColor: "var(--line)", background: "var(--region-recessed)" }}
           >
-            <X className="w-4 h-4" strokeWidth={1.5} />
-          </button>
-        </div>
-
-        {/* Stepper */}
-        <div
-          className="px-5 py-2.5 border-b flex items-center gap-2 text-[12px]"
-          style={{ borderColor: "var(--line)", background: "var(--region-recessed)" }}
-        >
-          {steps.map((label, idx) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setStep(idx)}
-              className="pressable h-7 px-3 rounded-lg flex items-center gap-1.5 cursor-pointer hover:bg-[var(--hover)]"
-              style={{
-                background: step === idx ? "var(--accent-soft)" : "transparent",
-                color: step === idx ? "var(--accent)" : "var(--text-muted)",
-                boxShadow:
-                  step === idx
-                    ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent)"
-                    : "none",
-              }}
-            >
-              <span className="mono-font text-[11px]">{idx + 1}.</span>
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Content */}
-        <motion.div
-          key={step}
-          initial={{ opacity: 0, x: 8 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className="p-5 space-y-4 min-h-64"
-        >
-          {step === 0 && (
-            <div className="space-y-3">
-              <div className="text-[13px] font-medium">Choose how MCode looks and runs</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex items-center gap-0.5 min-w-0 shrink">
+              {STEPS.map((item, index) => (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => void setLowEndMode(false)}
-                  className="t3-card p-4 text-left space-y-2 cursor-pointer"
-                  style={{
-                    borderColor: !ecoMode ? "var(--accent-border)" : "var(--line)",
-                    background: !ecoMode ? "var(--surface-elevated)" : "var(--surface-base)",
-                  }}
+                  title={item.eyebrow}
+                  aria-label={`Go to ${item.eyebrow}`}
+                  aria-current={index === step ? "step" : undefined}
+                  onClick={() => setStep(index)}
+                  className="w-3.5 h-6 flex items-center justify-center cursor-pointer group shrink-0"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-medium flex items-center gap-2">
-                      <Layers className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--accent)" }} />
-                      <span>Glassmorphism</span>
-                    </span>
-                    {!ecoMode && <Check className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--accent)" }} />}
-                  </div>
-                  <p className="text-[12px] leading-4" style={{ color: "var(--text-muted)" }}>
-                    Translucent panels, smooth animations, and full editor features.
-                  </p>
+                  <span
+                    className="rounded-full transition-all"
+                    style={{
+                      width: index === step ? 12 : 4,
+                      height: 4,
+                      background:
+                        index === step
+                          ? "var(--accent)"
+                          : index < step
+                          ? "var(--line-strong)"
+                          : "var(--line)",
+                    }}
+                  />
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => void setLowEndMode(true)}
-                  className="t3-card p-4 text-left space-y-2 cursor-pointer"
-                  style={{
-                    borderColor: ecoMode ? "var(--accent-border)" : "var(--line)",
-                    background: ecoMode ? "var(--surface-elevated)" : "var(--surface-base)",
-                  }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-medium flex items-center gap-2">
-                      <Cpu className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--sem-positive)" }} />
-                      <span>Power Saving Mode</span>
-                    </span>
-                    {ecoMode && <Check className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--sem-positive)" }} />}
-                  </div>
-                  <p className="text-[12px] leading-4" style={{ color: "var(--text-muted)" }}>
-                    Opaque surfaces, no animations, and no background language servers.
-                  </p>
-                </button>
-              </div>
+              ))}
             </div>
-          )}
 
-          {step === 1 && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[13px] font-medium">Import from VS Code</div>
-                  <div className="text-[12px]" style={{ color: "var(--text-muted)" }}>
-                    Brings over your VS Code theme, font size, and extensions list.
-                  </div>
-                </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {step > 0 && (
                 <button
                   type="button"
-                  onClick={() => void scanVsCode()}
-                  disabled={vscLoading}
-                  className="h-8 px-3 rounded-md text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
-                  style={{ background: "var(--text-primary)", color: "var(--surface-base)" }}
+                  onClick={() => setStep((value) => Math.max(0, value - 1))}
+                  className="pressable h-8 px-2.5 rounded-lg text-[12px] flex items-center gap-1.5 border hover:bg-[var(--hover)] cursor-pointer"
+                  style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
                 >
-                  <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>{vscLoading ? "Scanning…" : "Scan VS Code"}</span>
+                  <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.7} />
+                  Back
                 </button>
-              </div>
+              )}
 
-              {vscData && (
-                <div
-                  className="p-3 rounded-md border space-y-2 text-[12px]"
-                  style={{ borderColor: "var(--line)", background: "var(--surface-base)" }}
+              {isLast ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      finish();
+                      void addProject();
+                    }}
+                    className="pressable h-8 px-3 rounded-lg text-[12px] flex items-center gap-1.5 border hover:bg-[var(--hover)] cursor-pointer"
+                    style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.7} />
+                    Open folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={finish}
+                    className="pressable h-8 px-3.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      background: "var(--accent)",
+                      color: contrastOnHex(appearance.accentColor),
+                    }}
+                  >
+                    Start building
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStep((value) => Math.min(STEPS.length - 1, value + 1))}
+                  className="pressable h-8 px-3.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: "var(--accent)",
+                    color: contrastOnHex(appearance.accentColor),
+                  }}
                 >
-                  {vscData.found ? (
-                    <>
-                      <div>Theme: <span className="mono-font">{vscData.colorTheme ?? "Default"}</span></div>
-                      <div>Editor font size: <span className="mono-font">{vscData.fontSize ?? 13}px</span></div>
-                      <div>Extensions found: <span className="mono-font">{vscData.extensions.length}</span></div>
-                      <button
-                        type="button"
-                        onClick={applyVsCodeImport}
-                        className="h-7 px-3 rounded-md text-[12px] font-medium cursor-pointer mt-1"
-                        style={{
-                          background: "var(--accent-soft)",
-                          color: "var(--accent)",
-                          border: "1px solid var(--accent-border)",
-                        }}
-                      >
-                        {vscImported ? "Applied to MCode" : "Apply Theme & Font Size"}
-                      </button>
-                    </>
-                  ) : (
-                    <div style={{ color: "var(--text-muted)" }}>No VS Code configuration found on this PC.</div>
-                  )}
-                </div>
+                  Continue
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
               )}
             </div>
-          )}
-
-          {step === 2 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-[13px] font-medium flex items-center gap-2">
-                    <Bot className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--accent)" }} />
-                    <span>Sign in to Coding Agents</span>
-                  </div>
-                  <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
-                    Use your Claude Code, Codex, Gemini CLI, or Antigravity account directly.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void refreshAgentStatuses()}
-                  className="h-7 px-2.5 rounded-md text-[12px] border flex items-center gap-1.5 hover:bg-[var(--hover)] cursor-pointer"
-                  style={{ borderColor: "var(--line)" }}
-                >
-                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>Refresh</span>
-                </button>
-              </div>
-
-              <div className="space-y-1.5">
-                {agentStatuses.map((agent) => (
-                  <div
-                    key={agent.id}
-                    className="t3-card px-3 py-2 flex items-center justify-between gap-2 text-[12px]"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          background: agent.signedIn
-                            ? "var(--sem-positive)"
-                            : agent.installed
-                            ? "var(--sem-warning)"
-                            : "var(--text-muted)",
-                        }}
-                      />
-                      <span className="font-medium truncate">{agent.label}</span>
-                      <span className="mono-font text-[11px]" style={{ color: "var(--text-muted)" }}>
-                        {agent.signedIn ? "Signed in" : agent.installed ? "Needs sign-in" : "Not installed"}
-                      </span>
-                    </div>
-
-                    {!agent.installed ? (
-                      <button
-                        type="button"
-                        onClick={() => installAgent(agent.id)}
-                        className="h-7 px-2.5 rounded-md text-[11px] border hover:bg-[var(--hover)] cursor-pointer shrink-0"
-                        style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
-                      >
-                        Install
-                      </button>
-                    ) : !agent.signedIn ? (
-                      <button
-                        type="button"
-                        onClick={() => signInAgent(agent.id)}
-                        className="h-7 px-2.5 rounded-md text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
-                        style={{ background: "var(--accent)", color: "#090b10" }}
-                      >
-                        <LogIn className="w-3 h-3" strokeWidth={1.5} />
-                        <span>Sign in</span>
-                      </button>
-                    ) : (
-                      <span className="text-[11px]" style={{ color: "var(--sem-positive)" }}>
-                        Ready
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="text-[13px] font-medium flex items-center gap-2">
-                  <Radio className="w-4 h-4" strokeWidth={1.5} style={{ color: "var(--accent)" }} />
-                  <span>Discord Status</span>
-                </div>
-                <label className="flex items-center gap-2 text-[12px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={rpcConfig.enabled}
-                    onChange={(e) => setRpcConfig({ ...rpcConfig, enabled: e.target.checked })}
-                  />
-                  <span>Enabled</span>
-                </label>
-              </div>
-              <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
-                Choose what shows on your Discord profile:
-              </p>
-
-              <div className="grid grid-cols-2 gap-2 text-[12px]">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={rpcConfig.showFileName}
-                    onChange={(e) => setRpcConfig({ ...rpcConfig, showFileName: e.target.checked })}
-                  />
-                  <span>Show active file name</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={rpcConfig.showWorkspace}
-                    onChange={(e) => setRpcConfig({ ...rpcConfig, showWorkspace: e.target.checked })}
-                  />
-                  <span>Show workspace name</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={rpcConfig.showBranch}
-                    onChange={(e) => setRpcConfig({ ...rpcConfig, showBranch: e.target.checked })}
-                  />
-                  <span>Show Git branch</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={rpcConfig.showElapsedTime}
-                    onChange={(e) => setRpcConfig({ ...rpcConfig, showElapsedTime: e.target.checked })}
-                  />
-                  <span>Show elapsed session timer</span>
-                </label>
-              </div>
-            </div>
-          )}
+          </div>
         </motion.div>
+      </motion.div>
+    </div>
+  );
+}
 
-        {/* Footer */}
-        <div
-          className="px-5 py-3 border-t flex items-center justify-between"
-          style={{ borderColor: "var(--line)", background: "var(--region-recessed)" }}
+function WelcomeBody() {
+  const items = [
+    {
+      title: "Native speed",
+      copy: "Rust file ops, instant fuzzy search, CodeMirror editing.",
+    },
+    {
+      title: "AI-native",
+      copy: "Bring Claude, Codex, Gemini or Antigravity into the workspace.",
+    },
+    {
+      title: "VS Code familiar",
+      copy: "Themes, extensions and shortcuts already feel like home.",
+    },
+  ];
+
+  return (
+    <div className="grid grid-cols-1 gap-2">
+      {items.map((item, index) => (
+        <motion.div
+          key={item.title}
+          initial={{ opacity: 0, x: -6 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ ...spring.smooth, delay: 0.04 * index }}
+          className="flex items-start gap-2.5 rounded-lg px-3 py-2.5"
+          style={{
+            background: "var(--region-recessed)",
+            boxShadow: "inset 0 0 0 1px var(--line)",
+          }}
         >
-          <button
-            type="button"
-            onClick={completeSetup}
-            className="text-[12px] hover:underline cursor-pointer"
+          <span
+            className="mt-0.5 w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+            style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+          >
+            <Check className="w-2.5 h-2.5" strokeWidth={2.4} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[12.5px] font-medium" style={{ color: "var(--text-primary)" }}>
+              {item.title}
+            </div>
+            <div className="text-[11.5px] leading-4" style={{ color: "var(--text-muted)" }}>
+              {item.copy}
+            </div>
+          </div>
+        </motion.div>
+      ))}
+    </div>
+  );
+}
+
+function ThemeBody({
+  appearance,
+  ecoMode,
+  vscodeStatus,
+  onToggleEco,
+  onImportVscode,
+  applyPreset,
+  patchAppearance,
+}: {
+  appearance: AppearanceConfig;
+  ecoMode: boolean;
+  vscodeStatus: string | null;
+  onToggleEco: (enabled: boolean) => void;
+  onImportVscode: () => void;
+  applyPreset: (id: string) => void;
+  patchAppearance: (patch: Partial<AppearanceConfig>) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        {APPEARANCE_PRESETS.map((preset) => {
+          const selected = appearance.presetId === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => applyPreset(preset.id)}
+              className="group rounded-xl p-1.5 text-left cursor-pointer transition-colors hover:bg-[var(--hover)]"
+              style={{
+                background: selected ? "var(--accent-soft)" : "transparent",
+                boxShadow: selected
+                  ? "inset 0 0 0 1px var(--accent-border)"
+                  : "inset 0 0 0 1px var(--line)",
+              }}
+            >
+              <div
+                className="h-14 rounded-lg overflow-hidden flex"
+                style={{
+                  background: preset.config.surfaceBase,
+                  boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.05)",
+                }}
+              >
+                <div
+                  className="w-1/4 h-full"
+                  style={{
+                    background: `color-mix(in srgb, ${preset.config.surfaceBase} 82%, ${preset.config.surfaceElevated})`,
+                  }}
+                />
+                <div className="flex-1 p-2">
+                  <div className="flex items-center gap-1">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ background: preset.config.accentColor }}
+                    />
+                    <span
+                      className="h-1 rounded-full"
+                      style={{
+                        width: 22,
+                        background: preset.config.textPrimary,
+                        opacity: 0.55,
+                      }}
+                    />
+                  </div>
+                  <div
+                    className="mt-1.5 h-1 rounded-full"
+                    style={{ background: preset.config.textPrimary, opacity: 0.22 }}
+                  />
+                  <div
+                    className="mt-1 h-1 rounded-full"
+                    style={{
+                      width: "66%",
+                      background: preset.config.textPrimary,
+                      opacity: 0.14,
+                    }}
+                  />
+                  <div className="mt-2 flex gap-1">
+                    <span
+                      className="h-2 rounded-[3px]"
+                      style={{
+                        width: 30,
+                        background: preset.config.accentColor,
+                        opacity: 0.85,
+                      }}
+                    />
+                    <span
+                      className="h-2 rounded-[3px]"
+                      style={{
+                        width: 18,
+                        background: preset.config.textPrimary,
+                        opacity: 0.12,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="px-1 pt-1.5 pb-0.5 flex items-center justify-between gap-2">
+                <span
+                  className="text-[11.5px] font-medium truncate"
+                  style={{ color: selected ? "var(--accent)" : "var(--text-primary)" }}
+                >
+                  {preset.name}
+                </span>
+                {selected && (
+                  <Check
+                    className="w-3 h-3 shrink-0"
+                    strokeWidth={2.4}
+                    style={{ color: "var(--accent)" }}
+                  />
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <div
+            className="text-[10.5px] font-semibold uppercase tracking-[0.12em]"
             style={{ color: "var(--text-muted)" }}
           >
-            Skip setup
-          </button>
-          <div className="flex items-center gap-2">
-            {step > 0 && (
-              <button
-                type="button"
-                onClick={() => setStep((s) => s - 1)}
-                className="h-8 px-3 rounded-md text-[12px] border hover:bg-[var(--hover)] cursor-pointer"
-                style={{ borderColor: "var(--line)" }}
-              >
-                Back
-              </button>
-            )}
-            {step < steps.length - 1 ? (
-              <button
-                type="button"
-                onClick={() => setStep((s) => s + 1)}
-                className="h-8 px-4 rounded-md text-[12px] font-medium cursor-pointer"
-                style={{ background: "var(--text-primary)", color: "var(--surface-base)" }}
-              >
-                Next
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={completeSetup}
-                className="h-8 px-4 rounded-md text-[12px] font-medium cursor-pointer"
-                style={{ background: "var(--accent)", color: "#0d0f14" }}
-              >
-                Finish Setup
-              </button>
-            )}
+            Accent
+          </div>
+          <div className="flex items-center gap-1.5">
+            {ACCENTS.map((color) => {
+              const selected =
+                appearance.accentColor.toLowerCase() === color.toLowerCase();
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={`Use accent ${color}`}
+                  onClick={() => patchAppearance({ accentColor: color })}
+                  className="w-5 h-5 rounded-full cursor-pointer transition-transform hover:scale-110"
+                  style={{
+                    background: color,
+                    boxShadow: selected
+                      ? "0 0 0 2px var(--surface-card), 0 0 0 3px var(--accent)"
+                      : "inset 0 0 0 1px rgba(128,128,128,0.25)",
+                  }}
+                />
+              );
+            })}
           </div>
         </div>
-      </motion.div>
-    </motion.div>
+
+        <div className="space-y-2">
+          <div
+            className="text-[10.5px] font-semibold uppercase tracking-[0.12em]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Density
+          </div>
+          <Segmented
+            options={DENSITIES}
+            value={appearance.density}
+            onChange={(value) => patchAppearance({ density: value })}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div
+            className="text-[10.5px] font-semibold uppercase tracking-[0.12em]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Motion
+          </div>
+          <Segmented
+            options={MOTION_LEVELS}
+            value={appearance.animationLevel}
+            onChange={(value) => patchAppearance({ animationLevel: value })}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div
+            className="text-[10.5px] font-semibold uppercase tracking-[0.12em]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Surface &amp; Power
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => patchAppearance({ liquidGlass: !appearance.liquidGlass })}
+              className="h-7 px-2.5 rounded-lg text-[11px] border cursor-pointer transition-colors"
+              style={{
+                borderColor: appearance.liquidGlass ? "var(--accent-border)" : "var(--line)",
+                background: appearance.liquidGlass ? "var(--accent-soft)" : "var(--region-recessed)",
+                color: appearance.liquidGlass ? "var(--accent)" : "var(--text-secondary)",
+              }}
+            >
+              Glassmorphism: {appearance.liquidGlass ? "On" : "Off"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleEco(!ecoMode)}
+              className="h-7 px-2.5 rounded-lg text-[11px] border cursor-pointer transition-colors"
+              style={{
+                borderColor: ecoMode ? "rgba(76, 195, 138, 0.45)" : "var(--line)",
+                background: ecoMode ? "rgba(76, 195, 138, 0.12)" : "var(--region-recessed)",
+                color: ecoMode ? "var(--sem-positive)" : "var(--text-secondary)",
+              }}
+            >
+              Power Saving: {ecoMode ? "On" : "Off"}
+            </button>
+            <button
+              type="button"
+              onClick={onImportVscode}
+              className="h-7 px-2.5 rounded-lg text-[11px] border hover:bg-[var(--hover)] cursor-pointer transition-colors"
+              style={{
+                borderColor: "var(--line)",
+                background: "var(--region-recessed)",
+                color: "var(--text-primary)",
+              }}
+            >
+              Import from VS Code
+            </button>
+          </div>
+          {vscodeStatus && (
+            <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+              {vscodeStatus}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      className="inline-flex items-center gap-0.5 rounded-lg p-0.5"
+      style={{
+        background: "var(--region-recessed)",
+        boxShadow: "inset 0 0 0 1px var(--line)",
+      }}
+    >
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onChange(option.value)}
+            className="relative h-6 px-2.5 rounded-md text-[11px] cursor-pointer transition-colors"
+            style={{
+              background: selected ? "var(--surface-elevated)" : "transparent",
+              color: selected ? "var(--text-primary)" : "var(--text-muted)",
+              boxShadow: selected ? "0 1px 2px rgba(0,0,0,0.2)" : "none",
+            }}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function FeatureNotes({ notes }: { notes: string[] }) {
+  return (
+    <ul className="space-y-2">
+      {notes.map((note) => (
+        <li key={note} className="flex items-start gap-2 text-[12px] leading-5">
+          <span
+            className="mt-[7px] w-1 h-1 rounded-full shrink-0"
+            style={{ background: "var(--accent)" }}
+          />
+          <span style={{ color: "var(--text-secondary)" }}>{note}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FinishBody() {
+  const items = [
+    "Appearance and theme saved",
+    "Shortcuts saved to this machine",
+    "Preview appears for HTML files and dev servers",
+  ];
+  return (
+    <div className="space-y-2.5">
+      {items.map((item) => (
+        <div key={item} className="flex items-center gap-2 text-[12px]">
+          <span
+            className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+            style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+          >
+            <Check className="w-2.5 h-2.5" strokeWidth={2.4} />
+          </span>
+          <span style={{ color: "var(--text-secondary)" }}>{item}</span>
+        </div>
+      ))}
+    </div>
   );
 }

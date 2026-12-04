@@ -39,6 +39,7 @@ export function RightAiPanel() {
 
   return (
     <aside
+      data-tour="ai"
       style={{ width }}
       className="shrink-0 h-full mcode-region-sidebar flex flex-col overflow-hidden"
     >

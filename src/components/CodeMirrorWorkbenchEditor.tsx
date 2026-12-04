@@ -19,7 +19,7 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { forEachDiagnostic, type Diagnostic } from "@codemirror/lint";
+import { forEachDiagnostic, nextDiagnostic, previousDiagnostic, type Diagnostic } from "@codemirror/lint";
 import { unifiedMergeView } from "@codemirror/merge";
 import {
   highlightSelectionMatches,
@@ -27,6 +27,7 @@ import {
   search,
   searchKeymap,
   selectNextOccurrence,
+  selectSelectionMatches,
 } from "@codemirror/search";
 import {
   Compartment,
@@ -37,7 +38,7 @@ import {
   StateField,
   type Extension,
 } from "@codemirror/state";
-import { tags as t } from "@lezer/highlight";
+import { highlightTree, tags as t } from "@lezer/highlight";
 import {
   Decoration,
   EditorView,
@@ -113,6 +114,45 @@ export function inferLanguageId(
   if (lower.endsWith(".astro")) return "astro";
   if (lower.endsWith(".md") || lower.endsWith(".mdx")) return "markdown";
   return "plaintext";
+}
+
+function createAstroFrontmatterHighlight(tsParser: {
+  parse: (input: string) => Parameters<typeof highlightTree>[0];
+}): Extension {
+  const buildDecos = (view: EditorView): DecorationSet => {
+    const doc = view.state.doc;
+    const text = doc.toString();
+    const openMatch = text.match(/^\s*---\r?\n/);
+    if (!openMatch) return Decoration.none;
+    const fmStart = openMatch[0].length;
+    const closeIdx = text.indexOf("\n---", fmStart);
+    if (closeIdx === -1) return Decoration.none;
+    const fmEnd = closeIdx + 1;
+    const fmCode = text.slice(fmStart, fmEnd);
+    const tree = tsParser.parse(fmCode);
+    const builder = new RangeSetBuilder<Decoration>();
+    highlightTree(tree, MCODE_SYNTAX_HIGHLIGHT, (from, to, cls) => {
+      if (from < to && cls) {
+        builder.add(fmStart + from, fmStart + to, Decoration.mark({ class: cls }));
+      }
+    });
+    return builder.finish();
+  };
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = buildDecos(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged) {
+          this.decorations = buildDecos(update.view);
+        }
+      }
+    },
+    { decorations: (v) => v.decorations }
+  );
 }
 
 async function loadLanguageExtension(languageId: string): Promise<Extension | null> {
@@ -207,10 +247,17 @@ async function loadLanguageExtension(languageId: string): Promise<Extension | nu
       loaded = m.sass({ indented: true });
       break;
     }
-    case "html":
-    case "astro": {
+    case "html": {
       const m = await import("@codemirror/lang-html");
       loaded = m.html();
+      break;
+    }
+    case "astro": {
+      const [mHtml, mJs] = await Promise.all([
+        import("@codemirror/lang-html"),
+        import("@codemirror/lang-javascript"),
+      ]);
+      loaded = [mHtml.html(), createAstroFrontmatterHighlight(mJs.typescriptLanguage.parser)];
       break;
     }
     case "markdown": {
@@ -790,6 +837,9 @@ export function CodeMirrorWorkbenchEditor({
 
     const vscodeKeymap = keymap.of([
       { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
+      { key: "Mod-Shift-l", run: selectSelectionMatches, preventDefault: true },
+      { key: "F8", run: nextDiagnostic, preventDefault: true },
+      { key: "Shift-F8", run: previousDiagnostic, preventDefault: true },
       { key: "Alt-ArrowUp", run: moveLineUp, preventDefault: true },
       { key: "Alt-ArrowDown", run: moveLineDown, preventDefault: true },
       { key: "Shift-Alt-ArrowUp", run: copyLineUp, preventDefault: true },

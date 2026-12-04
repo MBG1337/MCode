@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { spring } from "../lib/motion";
+import { KeybindingEditor } from "./KeybindingEditor";
 import { APPEARANCE_PRESETS, DEFAULT_APPEARANCE } from "../store/appearancePresets";
 import { AI_PROVIDERS, useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
@@ -663,20 +664,9 @@ export function AppearanceStudio({
 
               {activeTab === "keybindings" && (
                 <SettingsGroup title="Keyboard Shortcuts">
-                  {[
-                    ["Command Palette", "Ctrl + P"],
-                    ["Command Actions", "Ctrl + Shift + P"],
-                    ["Toggle AI Panel", "Ctrl + L"],
-                    ["Toggle Explorer", "Ctrl + B"],
-                    ["Toggle Terminal", "Ctrl + `"],
-                    ["Run Workspace Task", "F5"],
-                    ["Save Active File", "Ctrl + S"],
-                    ["Open Settings", "Ctrl + Alt + A"],
-                  ].map(([label, keys]) => (
-                    <SettingsRow key={label} title={label}>
-                      <kbd className="keycap">{keys}</kbd>
-                    </SettingsRow>
-                  ))}
+                  <div className="p-2">
+                    <KeybindingEditor />
+                  </div>
                 </SettingsGroup>
               )}
 
@@ -1111,7 +1101,7 @@ export function AppearanceStudio({
                 <SettingsGroup title="About MCode">
                   <SettingsRow title="Version" description="Lightweight Tauri v2 + CodeMirror 6 IDE">
                     <span className="mono-font text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      v0.5.0
+                      v1.0.0
                     </span>
                   </SettingsRow>
                   <SettingsRow title="Author" description="Built with Rust, React, and TypeScript">

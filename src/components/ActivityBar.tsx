@@ -32,6 +32,7 @@ export function ActivityBar() {
   const changedCount = useIdeStore((s) => s.gitOverview.changedFiles.length);
   const installedExtCount = useIdeStore((s) => s.installedExtensions.length);
   const lintCount = useIdeStore((s) => s.diagnostics.length);
+  const keybindings = useIdeStore((s) => s.keybindings);
 
   const selectLeftTab = useIdeStore((s) => s.selectLeftTab);
   const setRightAiOpen = useIdeStore((s) => s.setRightAiOpen);
@@ -42,6 +43,7 @@ export function ActivityBar() {
   return (
     <nav
       aria-label="Activity Bar"
+      data-tour="activity"
       className="w-[52px] shrink-0 h-full mcode-region-recessed border-r flex flex-col items-center justify-between py-2.5"
       style={{ borderColor: "var(--line)" }}
     >
@@ -49,8 +51,9 @@ export function ActivityBar() {
         <RailBtn
           active={leftBarOpen && leftBarTab === "explorer"}
           onClick={() => selectLeftTab("explorer")}
-          title="Explorer (Ctrl+B)"
+          title={`Explorer (${keybindings.toggleExplorer})`}
           railId="left-rail"
+          tourId="explorer-rail"
         >
           <Files size={18} weight={leftBarOpen && leftBarTab === "explorer" ? "duotone" : "regular"} />
         </RailBtn>
@@ -58,7 +61,7 @@ export function ActivityBar() {
         <RailBtn
           active={leftBarOpen && leftBarTab === "search"}
           onClick={() => selectLeftTab("search")}
-          title="Search workspace (Ctrl+Shift+F)"
+          title={`Search workspace (${keybindings.searchWorkspace})`}
           railId="left-rail"
         >
           <MagnifyingGlass size={18} weight={leftBarOpen && leftBarTab === "search" ? "duotone" : "regular"} />
@@ -97,7 +100,8 @@ export function ActivityBar() {
         <RailBtn
           active={bottomOpen}
           onClick={() => setBottomOpen(!bottomOpen)}
-          title="Terminal & ESLint (Ctrl+`)"
+          title={`Terminal & ESLint (${keybindings.toggleTerminal})`}
+          tourId="terminal-rail"
           badge={lintCount > 0 ? lintCount : undefined}
           dotColor={lintCount > 0 && !bottomOpen ? "var(--sem-warning)" : undefined}
         >
@@ -107,7 +111,8 @@ export function ActivityBar() {
         <RailBtn
           active={rightAiOpen}
           onClick={() => setRightAiOpen(!rightAiOpen)}
-          title="AI Agent Panel (Ctrl+L)"
+          title={`AI Agent Panel (${keybindings.toggleAi})`}
+          tourId="ai-rail"
         >
           <Sparkle size={18} weight={rightAiOpen ? "duotone" : "regular"} />
         </RailBtn>
@@ -118,7 +123,7 @@ export function ActivityBar() {
         <RailBtn
           active={false}
           onClick={() => setAppearanceOpen(true)}
-          title="Settings (Ctrl+Alt+A)"
+          title={`Settings (${keybindings.openSettings})`}
         >
           <GearSix size={18} weight="regular" />
         </RailBtn>
@@ -134,6 +139,7 @@ function RailBtn({
   badge,
   dotColor,
   railId,
+  tourId,
   children,
 }: {
   active: boolean;
@@ -142,11 +148,13 @@ function RailBtn({
   badge?: number;
   dotColor?: string;
   railId?: string;
+  tourId?: string;
   children: React.ReactNode;
 }) {
   return (
     <motion.button
       type="button"
+      data-tour={tourId}
       whileTap={{ scale: 0.92 }}
       onClick={onClick}
       title={title}

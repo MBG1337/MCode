@@ -54,6 +54,7 @@ export function BottomDrawer() {
 
   return (
     <section
+      data-tour="terminal"
       style={{ height }}
       className="shrink-0 mcode-region-recessed flex flex-col overflow-hidden"
     >

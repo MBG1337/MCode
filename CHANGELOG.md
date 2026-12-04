@@ -2,9 +2,24 @@
 
 Changes to MCode are listed here by release.
 
+## [1.0.0] - 2026-12-04
+
+### Added
+- Interactive spotlight setup tour (`SetupWizard`) with live theme, accent, density, motion, glassmorphism, power-saving, and VS Code import controls plus an inline `KeybindingEditor` (`src/lib/keybindings.ts`).
+- Full `package.json` script detection (`dev`, `start`, `preview`, `build`, `test`, `lint`, and custom scripts) with a split Run dropdown in the title bar that remembers the last-used command and lets you add custom commands with keyboard shortcuts.
+- Expanded VS Code menu bar (`File`, `Edit`, `Selection`, `View`, `Go`, `Run`, `Terminal`, `Help`) with Auto Save, Revert File, Close Folder, Back/Forward navigation (`Alt+Left` / `Alt+Right`), Next/Previous Problem (`F8` / `Shift+F8`), Run Active File, Run Selected Text, and multi-cursor/line-editing actions.
+- TypeScript/JS syntax highlighting inside Astro `--- ... ---` frontmatter blocks (`createAstroFrontmatterHighlight`).
+
+### Fixed
+- Fixed image preview blocking by adding `blob:` to Tauri's `img-src` CSP and encoding local images as data URLs in `ImageViewerPane`.
+- Fixed Next.js `/_next/hmr` `404` errors in the local preview proxy (`preview_proxy.rs`) by preserving `Connection: Upgrade` regardless of header order.
+- Removed the duplicate top-left logo and footer clipping in `SetupWizard`.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added
+- Full-screen guided setup tour with a dimmed spotlight over one real UI region at a time, covering appearance, shortcuts, the explorer, command palette, editor/preview, AI panel, and terminal. Keyboard navigable, skippable, and reopenable from Help → Setup & VS Code Import.
+- Editable keyboard shortcuts: click any binding in the tour or Settings → Keybindings, press a new combination, and it applies app-wide and persists to `mcode.keybindings.v1`. Includes conflict warnings, per-row reset, and reset-all.
 - Built-in image viewer (`ImageViewerPane`) supporting PNG, JPEG, WebP, SVG, GIF, ICO, BMP, AVIF, and TIFF files with zoom (`+`, `-`, wheel, Fit/100%), 90-degree rotation, checkerboard transparency toggle, natural dimensions, and file size readout.
 - Syntax highlighting and status bar support for `.astro` files.
 - Full native file management inside the Explorer: inline New File and New Folder creation, Cut, Copy, Paste, Duplicate, inline Rename, two-click Delete confirmation, Copy Path, Copy Relative Path, Reveal in File Explorer, and drag-and-drop moving across folders (`copy_entry` command in Rust).
@@ -12,6 +27,7 @@ Changes to MCode are listed here by release.
 
 ### Changed
 - Disabled the default WebView2 browser context menu (`Back`, `Refresh`, `Save as`, `Print`, `More tools`) globally so right-clicking always uses MCode's own menus.
+- The live preview now docks itself beside the editor automatically when an HTML/SVG file becomes active or a dev-server URL is detected in terminal output. Closing it stays closed for that file, and the preview rail/palette commands stay hidden when no preview context exists.
 
 ## [0.4.0] - 2026-12-04
 

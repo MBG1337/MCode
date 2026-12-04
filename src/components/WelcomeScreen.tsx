@@ -38,6 +38,7 @@ export function WelcomeScreen() {
   const activeProjectId = useIdeStore((s) => s.activeProjectId);
   const recentProjects = useIdeStore((s) => s.recentProjects);
   const githubProfile = useIdeStore((s) => s.githubProfile);
+  const keybindings = useIdeStore((s) => s.keybindings);
 
   const addProject = useIdeStore((s) => s.addProject);
   const openWorkspaceFolder = useIdeStore((s) => s.openWorkspaceFolder);
@@ -139,7 +140,7 @@ export function WelcomeScreen() {
           </h1>
           <p className="text-[13px] max-w-md mx-auto leading-6" style={{ color: "var(--text-muted)" }}>
             {activeProject
-              ? `Working in ${activeProject.name} — pick a file from the sidebar or press Ctrl+P.`
+              ? `Working in ${activeProject.name} — pick a file from the sidebar or press ${keybindings.commandPalette}.`
               : "Open a project folder to get started."}
           </p>
         </motion.div>
@@ -298,19 +299,19 @@ export function WelcomeScreen() {
           {[
             {
               label: "Palette",
-              keycap: "Ctrl+P",
+              keycap: keybindings.commandPalette,
               icon: <Sparkle size={14} weight="duotone" className="shrink-0" style={{ color: "var(--accent)" }} />,
               onClick: () => setPaletteOpen(true),
             },
             {
               label: "AI Panel",
-              keycap: "Ctrl+L",
+              keycap: keybindings.toggleAi,
               icon: <Sparkle size={14} weight="duotone" className="shrink-0" style={{ color: "var(--accent)" }} />,
               onClick: () => setRightAiOpen(true),
             },
             {
               label: "Terminal",
-              keycap: "Ctrl+`",
+              keycap: keybindings.toggleTerminal,
               icon: <TerminalWindow size={14} weight="duotone" className="shrink-0" />,
               onClick: () => setBottomOpen(true),
             },

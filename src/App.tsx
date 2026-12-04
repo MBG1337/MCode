@@ -6,6 +6,7 @@ import { LeftExplorerBar } from "./components/LeftExplorerBar";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import { spring, toastVariants } from "./lib/motion";
+import { matchesBinding } from "./lib/keybindings";
 import { useAiStore } from "./store/useAiStore";
 import { useIdeStore } from "./store/useIdeStore";
 import {
@@ -305,10 +306,16 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const store = useIdeStore.getState();
-      if (((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") || e.key === "F1") {
+      // The setup tour handles its own navigation keys and must not let global
+      // shortcuts fire behind the modal overlay.
+      if (store.setupOpen) return;
+      // Respect editors and inputs that already handled the key.
+      if (e.defaultPrevented) return;
+      const keys = store.keybindings;
+      if (matchesBinding(e, keys.commandActions) || e.key === "F1") {
         e.preventDefault();
         store.setPaletteOpen(true, ">");
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+      } else if (matchesBinding(e, keys.commandPalette)) {
         e.preventDefault();
         store.setPaletteOpen(!store.paletteOpen, "");
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") {
@@ -330,13 +337,26 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "g") {
         e.preventDefault();
         store.selectLeftTab("git");
-      } else if (e.key === "F5") {
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "u") {
+        e.preventDefault();
+        store.setBottomOpen(true);
+        store.setBottomTab("devtools");
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         store.runDetectedTask();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        store.goBack();
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        store.goForward();
+      } else if (matchesBinding(e, keys.runTask)) {
+        e.preventDefault();
+        store.runDetectedTask();
+      } else if (matchesBinding(e, keys.toggleExplorer)) {
         e.preventDefault();
         store.setLeftBarOpen(!store.leftBarOpen);
-      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      } else if (matchesBinding(e, keys.searchWorkspace)) {
         e.preventDefault();
         store.setLeftBarOpen(true);
         store.setLeftBarTab("search");
@@ -344,18 +364,24 @@ export function App() {
         e.preventDefault();
         store.setLeftBarOpen(true);
         store.setLeftBarTab("extensions");
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+      } else if (matchesBinding(e, keys.toggleAi)) {
         e.preventDefault();
         store.setRightAiOpen(!store.rightAiOpen);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === "`") {
+      } else if (matchesBinding(e, keys.toggleTerminal)) {
         e.preventDefault();
         store.setBottomOpen(!store.bottomOpen);
-      } else if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "a") {
+      } else if (matchesBinding(e, keys.openSettings)) {
         e.preventDefault();
         store.setAppearanceOpen(!store.appearanceOpen);
       } else if (e.key === "F11") {
         e.preventDefault();
         void handleToggleFullscreen();
+      } else {
+        const matchedCustom = store.customTasks.find((t) => matchesBinding(e, t.shortcut));
+        if (matchedCustom) {
+          e.preventDefault();
+          store.runDetectedTask(matchedCustom);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);

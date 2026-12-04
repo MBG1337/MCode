@@ -187,7 +187,8 @@ pub fn detect_workspace_tasks(root: String) -> Vec<WorkspaceTask> {
         if let Ok(raw) = fs::read_to_string(&pkg_path) {
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                 if let Some(scripts) = val.get("scripts").and_then(|s| s.as_object()) {
-                    for key in ["dev", "start", "build", "test"] {
+                    let priority = ["dev", "start", "preview", "build", "test", "lint"];
+                    for key in priority {
                         if scripts.contains_key(key) {
                             tasks.push(WorkspaceTask {
                                 id: format!("pkg-{key}"),
@@ -196,6 +197,17 @@ pub fn detect_workspace_tasks(root: String) -> Vec<WorkspaceTask> {
                                 source: "package.json".to_string(),
                             });
                         }
+                    }
+                    for key in scripts.keys() {
+                        if priority.contains(&key.as_str()) {
+                            continue;
+                        }
+                        tasks.push(WorkspaceTask {
+                            id: format!("pkg-{key}"),
+                            label: format!("{runner} {key}"),
+                            command: format!("{runner} {key}\r"),
+                            source: "package.json".to_string(),
+                        });
                     }
                 }
             }

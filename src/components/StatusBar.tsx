@@ -111,6 +111,7 @@ export function StatusBar() {
 
   return (
     <footer
+      data-tour="status"
       className="h-7 shrink-0 border-t px-2 flex items-center justify-between text-[11.5px] leading-none tabular-nums overflow-hidden select-none"
       style={{
         background: "color-mix(in srgb, var(--surface-shell) 58%, transparent)",
