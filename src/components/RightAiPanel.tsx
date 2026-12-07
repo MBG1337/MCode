@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Archive, ClockCounterClockwise, Plus, PushPin, SlidersHorizontal } from "@phosphor-icons/react";
+import { Loader2 } from "lucide-react";
 import { spring } from "../lib/motion";
 import { useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
@@ -18,6 +19,8 @@ export function RightAiPanel() {
   const selectedAgent = useAiStore((s) => s.selectedAgent);
   const agentStatuses = useAiStore((s) => s.agentStatuses);
   const provider = useAiStore((s) => s.provider);
+  const streamingRequestId = useAiStore((s) => s.streamingRequestId);
+  const aiEditPermission = useIdeStore((s) => s.generalSettings.aiEditPermission);
   const selectThread = useAiStore((s) => s.selectThread);
   const newThread = useAiStore((s) => s.newThread);
   const togglePinThread = useAiStore((s) => s.togglePinThread);
@@ -47,6 +50,21 @@ export function RightAiPanel() {
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[12.5px] font-semibold shrink-0" style={{ color: "var(--text-primary)" }}>
             {headerBrand}
+          </span>
+          {streamingRequestId && (
+            <span className="flex items-center gap-1 text-[10px]" style={{ color: "var(--accent)" }}>
+              <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
+              <span className="font-medium">Working</span>
+            </span>
+          )}
+          <span
+            className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded"
+            style={{
+              background: aiEditPermission === "always-allow" ? "rgba(229, 72, 77, 0.14)" : "rgba(76, 195, 138, 0.14)",
+              color: aiEditPermission === "always-allow" ? "var(--sem-negative)" : "var(--sem-positive)",
+            }}
+          >
+            {aiEditPermission === "always-allow" ? "Auto-allow" : "Ask to edit"}
           </span>
           <span className="text-[11px] shrink-0" style={{ color: "var(--text-muted)", opacity: 0.6 }}>/</span>
           <button

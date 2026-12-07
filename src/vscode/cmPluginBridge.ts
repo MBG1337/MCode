@@ -14,6 +14,7 @@ import {
   readExtensionFile,
   sendNodeExtensionHost,
 } from "../types/tauri";
+import { getRegisteredEditorView } from "../lib/aiContext";
 import type { InstalledExtension } from "../types/workspace";
 
 export interface VsCodeUiColors {
@@ -36,6 +37,16 @@ export interface LoadedVsCodeTheme {
   uiTheme: string;
   uiColors: VsCodeUiColors;
   extension: Extension;
+  tokenColors?: TokenColorEntry[];
+}
+
+export interface LoadedTextMateGrammar {
+  language: string;
+  scopeName: string;
+  extensionDir: string;
+  path: string;
+  embeddedLanguages?: Record<string, string>;
+  injectTo?: string[];
 }
 
 export interface LoadedSnippet {
@@ -49,11 +60,83 @@ export interface ExtensionCommandItem {
   extensionId: string;
 }
 
+export interface LoadedIconTheme {
+  id: string;
+  extensionId: string;
+  label: string;
+  extensionDir: string;
+  baseRelDir: string;
+  iconDefinitions: Record<string, { iconPath?: string }>;
+  fileExtensions: Record<string, string>;
+  fileNames: Record<string, string>;
+  folderNames: Record<string, string>;
+  folderNamesExpanded: Record<string, string>;
+  defaultFile?: string;
+  defaultFolder?: string;
+  defaultFolderExpanded?: string;
+}
+
 export interface PluginRegistrySnapshot {
   themes: LoadedVsCodeTheme[];
+  iconThemes: LoadedIconTheme[];
+  grammars: LoadedTextMateGrammar[];
   snippets: LoadedSnippet[];
   commands: ExtensionCommandItem[];
   languageByExt: Record<string, string>;
+}
+
+export interface ExtPromptRequest {
+  reqId: string;
+  kind: "quickpick" | "inputbox";
+  placeHolder?: string;
+  prompt?: string;
+  value?: string;
+  password?: boolean;
+  items?: Array<{ index: number; label: string; description?: string; detail?: string }>;
+}
+
+export interface ExtTreeViewData {
+  viewId: string;
+  items: Array<{
+    label: string;
+    description?: string;
+    tooltip?: string;
+    collapsibleState?: number;
+    command?: string | null;
+  }>;
+}
+
+export interface ExtWebviewPanelData {
+  panelId: string;
+  viewType: string;
+  title: string;
+  html: string;
+}
+
+export interface DebugEventPayload {
+  kind: "session-started" | "session-ended" | "output" | "dap-event" | "dap-response";
+  sessionId?: string;
+  name?: string;
+  type?: string;
+  output?: string;
+  category?: string;
+  event?: string;
+  command?: string;
+  body?: Record<string, unknown>;
+}
+
+export interface RemoteStatusPayload {
+  connected: boolean;
+  mode: "local" | "wsl" | "ssh";
+  target: string;
+  info?: string;
+  error?: string;
+}
+
+export interface RemoteDirPayload {
+  dir: string;
+  entries: Array<{ name: string; isDir: boolean }>;
+  error?: string;
 }
 
 interface HostDiagnosticItem {
@@ -69,6 +152,14 @@ interface PendingReq<T> {
   resolve: (value: T) => void;
 }
 
+interface HostEditItem {
+  range?: {
+    start?: { line?: number; character?: number };
+    end?: { line?: number; character?: number };
+  };
+  newText?: string;
+}
+
 const pendingCompletions = new Map<string, PendingReq<{ label: string; detail?: string; insertText?: string }[]>>();
 const pendingHovers = new Map<string, PendingReq<string[]>>();
 const diagnosticsByPath = new Map<string, HostDiagnosticItem[]>();
@@ -76,9 +167,120 @@ const registeredHostCommands = new Set<string>();
 
 let listenerInitialized = false;
 let onHostUpdateCallback: (() => void) | null = null;
+let onExtNotificationCallback: ((level: string, msg: string) => void) | null = null;
+let onExtApplyEditsCallback: ((filePath: string, edits: HostEditItem[]) => void) | null = null;
+let onExtPromptCallback: ((req: ExtPromptRequest) => void) | null = null;
+let onExtTreeViewCallback: ((data: ExtTreeViewData) => void) | null = null;
+let onExtWebviewCallback: ((panel: ExtWebviewPanelData) => void) | null = null;
+let onDebugEventCallback: ((ev: DebugEventPayload) => void) | null = null;
+let onRemoteStatusCallback: ((st: RemoteStatusPayload) => void) | null = null;
+let onRemoteDirCallback: ((dir: RemoteDirPayload) => void) | null = null;
+let onRemoteFileCallback: ((res: { path: string; content: string; error?: string }) => void) | null = null;
 
 export function setOnExtHostUpdate(cb: () => void): void {
   onHostUpdateCallback = cb;
+}
+
+export function setOnExtNotification(cb: (level: string, msg: string) => void): void {
+  onExtNotificationCallback = cb;
+}
+
+export function setOnExtApplyEdits(cb: (filePath: string, edits: HostEditItem[]) => void): void {
+  onExtApplyEditsCallback = cb;
+}
+
+export function setOnExtPrompt(cb: (req: ExtPromptRequest) => void): void {
+  onExtPromptCallback = cb;
+}
+
+export function setOnExtTreeView(cb: (data: ExtTreeViewData) => void): void {
+  onExtTreeViewCallback = cb;
+}
+
+export function setOnExtWebview(cb: (panel: ExtWebviewPanelData) => void): void {
+  onExtWebviewCallback = cb;
+}
+
+export function setOnDebugEvent(cb: (ev: DebugEventPayload) => void): void {
+  onDebugEventCallback = cb;
+}
+
+export function setOnRemoteStatus(cb: (st: RemoteStatusPayload) => void): void {
+  onRemoteStatusCallback = cb;
+}
+
+export function setOnRemoteDir(cb: (dir: RemoteDirPayload) => void): void {
+  onRemoteDirCallback = cb;
+}
+
+export function setOnRemoteFile(cb: (res: { path: string; content: string; error?: string }) => void): void {
+  onRemoteFileCallback = cb;
+}
+
+export function startDebugSession(config: Record<string, unknown>): void {
+  void sendNodeExtensionHost({ type: "debug-start", config }).catch(() => {});
+}
+
+export function stopDebugSession(): void {
+  void sendNodeExtensionHost({ type: "debug-stop" }).catch(() => {});
+}
+
+export function sendDapAction(command: string, args: Record<string, unknown> = {}): void {
+  const reqId = `dap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  void sendNodeExtensionHost({ type: "debug-dap", reqId, command, args }).catch(() => {});
+}
+
+export function syncFileBreakpoints(filePath: string, lines: number[]): void {
+  void sendNodeExtensionHost({ type: "debug-set-breakpoints", filePath, lines }).catch(() => {});
+}
+
+export function connectRemoteHost(mode: "local" | "wsl" | "ssh", target: string): void {
+  void sendNodeExtensionHost({ type: "remote-connect", mode, target }).catch(() => {});
+}
+
+export function listRemoteDir(dir: string): void {
+  void sendNodeExtensionHost({ type: "remote-list-dir", dir }).catch(() => {});
+}
+
+export function readRemoteFile(path: string): void {
+  void sendNodeExtensionHost({ type: "remote-read-file", path }).catch(() => {});
+}
+
+export function respondExtPrompt(reqId: string, value: unknown): void {
+  void sendNodeExtensionHost({ type: "prompt-response", reqId, value }).catch(() => {});
+}
+
+function applyHostEditsToEditor(filePath: string, edits: HostEditItem[]): void {
+  if (!filePath || edits.length === 0) return;
+  if (onExtApplyEditsCallback) {
+    onExtApplyEditsCallback(filePath, edits);
+    return;
+  }
+  const view = getRegisteredEditorView(filePath);
+  if (!view) return;
+  const doc = view.state.doc;
+  const changes = edits
+    .map((e) => {
+      const sl = Math.max(1, Math.min((e.range?.start?.line ?? 0) + 1, doc.lines));
+      const el = Math.max(1, Math.min((e.range?.end?.line ?? 0) + 1, doc.lines));
+      const sLine = doc.line(sl);
+      const eLine = doc.line(el);
+      const from = Math.min(sLine.from + (e.range?.start?.character ?? 0), sLine.to);
+      const to = Math.min(eLine.from + (e.range?.end?.character ?? 0), eLine.to);
+      return { from, to, insert: e.newText ?? "" };
+    })
+    .sort((a, b) => b.from - a.from);
+  view.dispatch({ changes });
+}
+
+export function requestExtFormat(filePath: string, tabSize = 2): void {
+  const reqId = `fmt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  void sendNodeExtensionHost({
+    type: "provide-formatting",
+    reqId,
+    path: filePath,
+    tabSize,
+  }).catch(() => {});
 }
 
 export function ensureExtHostListener(): void {
@@ -114,6 +316,59 @@ export function ensureExtHostListener(): void {
       } else if (msg.type === "command-registered") {
         registeredHostCommands.add(String(msg.payload.id ?? ""));
         onHostUpdateCallback?.();
+      } else if (msg.type === "apply-edits" || msg.type === "formatting-result") {
+        const uri = String(msg.payload.uri ?? msg.payload.path ?? "");
+        const edits = (msg.payload.edits as HostEditItem[]) ?? [];
+        applyHostEditsToEditor(uri, edits);
+      } else if (msg.type === "notification") {
+        const level = String(msg.payload.level ?? "info");
+        const text = String(msg.payload.msg ?? "");
+        if (text) onExtNotificationCallback?.(level, text);
+      } else if (msg.type === "prompt-request") {
+        onExtPromptCallback?.(msg.payload as unknown as ExtPromptRequest);
+      } else if (msg.type === "tree-view-data") {
+        onExtTreeViewCallback?.(msg.payload as unknown as ExtTreeViewData);
+      } else if (msg.type === "webview-html") {
+        onExtWebviewCallback?.(msg.payload as unknown as ExtWebviewPanelData);
+      } else if (msg.type === "debug-session-started") {
+        onDebugEventCallback?.({
+          kind: "session-started",
+          sessionId: String(msg.payload.sessionId ?? ""),
+          name: String(msg.payload.name ?? "Debug"),
+          type: String(msg.payload.type ?? ""),
+        });
+      } else if (msg.type === "debug-session-ended") {
+        onDebugEventCallback?.({
+          kind: "session-ended",
+          sessionId: String(msg.payload.sessionId ?? ""),
+        });
+      } else if (msg.type === "debug-output") {
+        onDebugEventCallback?.({
+          kind: "output",
+          sessionId: String(msg.payload.sessionId ?? ""),
+          category: String(msg.payload.category ?? "console"),
+          output: String(msg.payload.output ?? ""),
+        });
+      } else if (msg.type === "debug-event") {
+        onDebugEventCallback?.({
+          kind: "dap-event",
+          sessionId: String(msg.payload.sessionId ?? ""),
+          event: String(msg.payload.event ?? ""),
+          body: (msg.payload.body as Record<string, unknown>) ?? {},
+        });
+      } else if (msg.type === "debug-dap-response") {
+        onDebugEventCallback?.({
+          kind: "dap-response",
+          sessionId: String(msg.payload.sessionId ?? ""),
+          command: String(msg.payload.command ?? ""),
+          body: (msg.payload.body as Record<string, unknown>) ?? {},
+        });
+      } else if (msg.type === "remote-status") {
+        onRemoteStatusCallback?.(msg.payload as unknown as RemoteStatusPayload);
+      } else if (msg.type === "remote-dir-result") {
+        onRemoteDirCallback?.(msg.payload as unknown as RemoteDirPayload);
+      } else if (msg.type === "remote-file-result") {
+        onRemoteFileCallback?.(msg.payload as { path: string; content: string; error?: string });
       }
     } catch {
       // Ignore malformed host lines
@@ -542,6 +797,7 @@ function compileVsCodeTheme(
     uiTheme: themeEntry.uiTheme || "vs-dark",
     uiColors,
     extension: [editorTheme, syntaxHighlighting(highlight)],
+    tokenColors,
   };
 }
 
@@ -550,9 +806,16 @@ export async function loadInstalledPluginsIntoRegistry(
 ): Promise<PluginRegistrySnapshot> {
   ensureExtHostListener();
   const themes: LoadedVsCodeTheme[] = [];
+  const iconThemes: LoadedIconTheme[] = [];
+  const grammars: LoadedTextMateGrammar[] = [];
+  const snippets: LoadedSnippet[] = [];
+  const commands: ExtensionCommandItem[] = [];
+  const languageByExt: Record<string, string> = {};
 
   for (const ext of extensions) {
     const contributes = (ext.manifest.contributes as Record<string, unknown> | undefined) ?? {};
+
+    // 1. Color themes
     const themeDefs =
       (contributes.themes as Array<{ id?: string; label?: string; uiTheme?: string; path?: string }>) ??
       [];
@@ -567,9 +830,173 @@ export async function loadInstalledPluginsIntoRegistry(
         // Ignore missing/unreadable theme file
       }
     }
+
+    // 2. File Icon Themes (material-icon-theme, vscode-icons, etc.)
+    const iconThemeDefs =
+      (contributes.iconThemes as Array<{ id?: string; label?: string; path?: string }>) ?? [];
+    for (const it of iconThemeDefs) {
+      if (!it.path) continue;
+      try {
+        const raw = await readExtensionFile(ext.dir, it.path.replace(/^\.\//, ""));
+        const json = JSON.parse(stripJsonComments(raw)) as Record<string, unknown>;
+        const normPath = it.path.replace(/^\.\//, "").replace(/\\/g, "/");
+        const lastSlash = normPath.lastIndexOf("/");
+        const baseRelDir = lastSlash >= 0 ? normPath.slice(0, lastSlash) : "";
+        const label = it.label || it.id || ext.id;
+        iconThemes.push({
+          id: `${ext.id}::${it.id || label}`,
+          extensionId: ext.id,
+          label,
+          extensionDir: ext.dir,
+          baseRelDir,
+          iconDefinitions: (json.iconDefinitions as Record<string, { iconPath?: string }>) ?? {},
+          fileExtensions: (json.fileExtensions as Record<string, string>) ?? {},
+          fileNames: (json.fileNames as Record<string, string>) ?? {},
+          folderNames: (json.folderNames as Record<string, string>) ?? {},
+          folderNamesExpanded: (json.folderNamesExpanded as Record<string, string>) ?? {},
+          defaultFile: typeof json.file === "string" ? json.file : undefined,
+          defaultFolder: typeof json.folder === "string" ? json.folder : undefined,
+          defaultFolderExpanded:
+            typeof json.folderExpanded === "string" ? json.folderExpanded : undefined,
+        });
+      } catch {
+        // Ignore unreadable icon theme
+      }
+    }
+
+    // 3. Language associations
+    const langDefs =
+      (contributes.languages as Array<{ id?: string; extensions?: string[] }>) ?? [];
+    for (const l of langDefs) {
+      if (!l.id || !Array.isArray(l.extensions)) continue;
+      for (const e of l.extensions) {
+        languageByExt[e.toLowerCase()] = l.id;
+      }
+    }
+
+    // 3b. TextMate grammars (.tmLanguage.json / .tmLanguage)
+    const grammarDefs =
+      (contributes.grammars as Array<{
+        language?: string;
+        scopeName?: string;
+        path?: string;
+        embeddedLanguages?: Record<string, string>;
+        injectTo?: string[];
+      }>) ?? [];
+    for (const g of grammarDefs) {
+      if (!g.scopeName || !g.path) continue;
+      grammars.push({
+        language: g.language || "",
+        scopeName: g.scopeName,
+        extensionDir: ext.dir,
+        path: g.path.replace(/^\.\//, ""),
+        embeddedLanguages: g.embeddedLanguages,
+        injectTo: g.injectTo,
+      });
+    }
+
+    // 4. Snippets
+    const snipDefs =
+      (contributes.snippets as Array<{ language?: string; path?: string }>) ?? [];
+    for (const s of snipDefs) {
+      if (!s.path) continue;
+      try {
+        const raw = await readExtensionFile(ext.dir, s.path.replace(/^\.\//, ""));
+        const json = JSON.parse(stripJsonComments(raw)) as Record<
+          string,
+          { prefix?: string | string[]; body?: string | string[]; description?: string }
+        >;
+        for (const [name, def] of Object.entries(json)) {
+          const prefixes = Array.isArray(def.prefix) ? def.prefix : def.prefix ? [def.prefix] : [];
+          const bodyStr = Array.isArray(def.body) ? def.body.join("\n") : def.body ?? "";
+          const cleanApply = bodyStr.replace(/\$\{\d+:([^}]+)\}/g, "$1").replace(/\$\d+/g, "");
+          for (const prefix of prefixes) {
+            snippets.push({
+              language: s.language || "*",
+              completion: {
+                label: prefix,
+                detail: def.description || name,
+                apply: cleanApply,
+                type: "snippet",
+              },
+            });
+          }
+        }
+      } catch {
+        // Ignore invalid snippet file
+      }
+    }
+
+    // 5. Commands
+    const cmdDefs =
+      (contributes.commands as Array<{ command?: string; title?: string }>) ?? [];
+    for (const c of cmdDefs) {
+      if (!c.command) continue;
+      commands.push({
+        id: c.command,
+        title: c.title || c.command,
+        extensionId: ext.id,
+      });
+    }
   }
 
-  return { themes, snippets: [], commands: [], languageByExt: {} };
+  return { themes, iconThemes, grammars, snippets, commands, languageByExt };
+}
+
+const iconDataUrlCache = new Map<string, string | null>();
+
+export async function resolveIconDataUrl(
+  iconTheme: LoadedIconTheme | null,
+  name: string,
+  isDir: boolean,
+  isExpanded: boolean
+): Promise<string | null> {
+  if (!iconTheme) return null;
+  const lower = name.toLowerCase();
+  let defId: string | undefined;
+  if (isDir) {
+    defId =
+      (isExpanded ? iconTheme.folderNamesExpanded[lower] : undefined) ??
+      iconTheme.folderNames[lower] ??
+      (isExpanded ? iconTheme.defaultFolderExpanded : undefined) ??
+      iconTheme.defaultFolder;
+  } else {
+    defId = iconTheme.fileNames[lower];
+    if (!defId) {
+      const parts = lower.split(".");
+      for (let i = 1; i < parts.length; i++) {
+        const extKey = parts.slice(i).join(".");
+        if (iconTheme.fileExtensions[extKey]) {
+          defId = iconTheme.fileExtensions[extKey];
+          break;
+        }
+      }
+    }
+    if (!defId) defId = iconTheme.defaultFile;
+  }
+  if (!defId) return null;
+  const iconPath = iconTheme.iconDefinitions[defId]?.iconPath;
+  if (!iconPath) return null;
+  const rel = [iconTheme.baseRelDir, iconPath.replace(/^\.\//, "")]
+    .filter(Boolean)
+    .join("/")
+    .replace(/\\/g, "/");
+  const cacheKey = `${iconTheme.extensionDir}::${rel}`;
+  if (iconDataUrlCache.has(cacheKey)) {
+    return iconDataUrlCache.get(cacheKey) ?? null;
+  }
+  try {
+    if (rel.toLowerCase().endsWith(".svg")) {
+      const svg = await readExtensionFile(iconTheme.extensionDir, rel);
+      const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+      iconDataUrlCache.set(cacheKey, url);
+      return url;
+    }
+  } catch {
+    // Ignore missing icon
+  }
+  iconDataUrlCache.set(cacheKey, null);
+  return null;
 }
 
 export function buildPluginEditorExtensions(

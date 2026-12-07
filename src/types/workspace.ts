@@ -249,7 +249,7 @@ export interface ActiveFileStats {
   bytes: number;
 }
 
-export type BottomTabId = "terminal" | "eslint" | "devtools";
+export type BottomTabId = "terminal" | "eslint" | "devtools" | "debug" | "collab";
 export type AnimationLevel = "full" | "reduced" | "off";
 export type DensityMode = "compact" | "comfortable" | "spacious";
 
@@ -275,6 +275,8 @@ export type ThreadNotificationMode = "off" | "failures_and_completions" | "all";
 export type ProjectOrderMode = "last_message" | "name";
 export type QuitShortcutMode = "hold" | "double_press" | "instant";
 
+export type AiEditPermissionMode = "always-ask" | "always-allow";
+
 export interface GeneralSettings {
   threadNotifications: ThreadNotificationMode;
   inAppNotifications: boolean;
@@ -286,6 +288,7 @@ export interface GeneralSettings {
   deleteConfirmation: boolean;
   terminalCloseConfirmation: boolean;
   quitShortcut: QuitShortcutMode;
+  aiEditPermission: AiEditPermissionMode;
 }
 
 export interface AppToast {

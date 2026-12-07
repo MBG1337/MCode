@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Clock, Cpu, GitBranch } from "@phosphor-icons/react";
-import { useIdeStore } from "../store/useIdeStore";
+import { Clock, Cpu, GitBranch, ShieldCheck, ShieldWarning, Users } from "@phosphor-icons/react";
+import { isWorkspacePathTrusted, useIdeStore } from "../store/useIdeStore";
 import { wakatimeGetStatus, wakatimeSendHeartbeat } from "../types/tauri";
 
 function detectLang(name?: string): string {
@@ -53,6 +53,13 @@ export function StatusBar() {
   const activeProject = useIdeStore((s) =>
     s.projects.find((p) => p.id === s.activeProjectId)
   );
+  const trustedWorkspaces = useIdeStore((s) => s.trustedWorkspaces);
+  const trustWorkspace = useIdeStore((s) => s.trustWorkspace);
+  const restrictWorkspace = useIdeStore((s) => s.restrictWorkspace);
+  const collabConnected = useIdeStore((s) => s.collabConnected);
+  const collabHost = useIdeStore((s) => s.collabHost);
+  const collabPeers = useIdeStore((s) => s.collabPeers);
+  const isTrusted = !activeProject || isWorkspacePathTrusted(activeProject.path, trustedWorkspaces);
   const activeFileName = useIdeStore((s) => {
     if (!s.activeCenterTarget || s.activeCenterTarget.startsWith("special:")) return null;
     return s.openTabs.find((t) => t.path === s.activeCenterTarget)?.name ?? null;
@@ -147,6 +154,49 @@ export function StatusBar() {
             style={{ background: lintCount > 0 ? "var(--sem-warning)" : "var(--sem-positive)" }}
           />
           <span>{lintCount > 0 ? `${lintCount} issues` : "0 issues"}</span>
+        </button>
+
+        {activeProject && (
+          <button
+            type="button"
+            onClick={() =>
+              isTrusted
+                ? restrictWorkspace(activeProject.path)
+                : trustWorkspace(activeProject.path)
+            }
+            className="pressable h-6 px-2 flex items-center gap-1 rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            title={isTrusted ? "Workspace is Trusted (click to restrict)" : "Restricted Mode (click to trust)"}
+          >
+            {isTrusted ? (
+              <ShieldCheck size={12} weight="bold" style={{ color: "var(--sem-positive)" }} />
+            ) : (
+              <ShieldWarning size={12} weight="bold" style={{ color: "var(--sem-warning)" }} />
+            )}
+            <span>{isTrusted ? "Trusted" : "Restricted"}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setBottomOpen(true);
+            setBottomTab("collab");
+          }}
+          className="pressable h-6 px-2 flex items-center gap-1 rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          title="Live Collab (Host / Join)"
+        >
+          <Users
+            size={12}
+            weight="bold"
+            style={{ color: collabConnected ? "var(--sem-positive)" : "var(--text-muted)" }}
+          />
+          <span>
+            {collabHost?.active
+              ? `Collab (${collabHost.roomCode})`
+              : collabConnected
+              ? `Collab (${collabPeers.length})`
+              : "Collab"}
+          </span>
         </button>
       </div>
 

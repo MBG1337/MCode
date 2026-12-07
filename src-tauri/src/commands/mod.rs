@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod ai;
+pub mod collab;
 pub mod discord_rpc;
 pub mod extensions;
 pub mod fs_ops;

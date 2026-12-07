@@ -21,6 +21,9 @@
     &nbsp;·&nbsp;
     <a href="#build-from-source">Build from Source</a>
   </p>
+
+  <br />
+  <img src="docs/mcode-preview.jpg" alt="MCode v1.1 Preview" width="880" />
 </div>
 
 ---
@@ -35,19 +38,23 @@ It is made for web developers who want an editor, terminal, Git, and live websit
 
 | What it does | Details |
 | :--- | :--- |
-| **Code Editor** | Uses CodeMirror 6 with code colors, a minimap on the right, and TypeScript / ESLint / Rust error checks |
+| **Code Editor** | CodeMirror 6 with **TextMate (`.tmLanguage.json`) Oniguruma WASM** highlighting, Astro frontmatter support, breakpoints gutter, and TypeScript / ESLint / Rust checks |
+| **Plugin Store (Open VSX)** | Install VS Code themes, File Icon Themes, TextMate grammars, snippets, formatters, TreeViews, Webviews, and JS plugins with live `%` progress and proprietary-API filtering |
+| **Debug & Remote** | `vscode.debug` + DAP session runner with breakpoints & call stack, plus built-in **WSL / SSH** remote browsing |
+| **Live Collab** | Built-in WebSocket relay server with automatic UPnP / Cloudflared port-forwarding, 6-character room codes, live file sync, and peer chat |
+| **Workspace Trust** | Trust Folder / Restricted Mode guard for scripts, tasks, and extensions |
 | **Live Preview** | View your local site (`localhost:3000`, `:5173`, `:1420`, `:4321`, `:8080`) right next to your code in desktop, tablet, or phone size |
 | **Git Tools** | Stage, unstage, discard, commit, pull, push, fetch, rebase, stash, switch branches, and view commit history |
 | **Built-in Terminal** | Open multiple terminal tabs for PowerShell, cmd, or WSL inside the bottom panel |
-| **Eco Mode & Themes** | Turn on Eco Mode to save battery on low-end laptops, pick a theme, or import your settings and `.vsix` extensions from VS Code |
+| **Eco Mode & Themes** | Turn on Power Saving Mode, pick curated presets (**Cherry Blossom**, **Dark Purple**, **Monochrome**, **Obsidian**, etc.), or customize glassmorphism blur |
 | **AI Tools** | Works with Antigravity (with history and `/skills` sync), Claude Code, Codex CLI, Gemini CLI, local Ollama, and your own API keys |
 
 ## Download
 
 Download the latest Windows installer from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/latest)**:
 
-- **`MCode_1.0.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
-- **`MCode_1.0.0_x64_en-US.msi`** — Windows MSI installer
+- **`MCode_1.1.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
+- **`MCode_1.1.0_x64_en-US.msi`** — Windows MSI installer
 
 **Needs:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2.
 

@@ -9,13 +9,14 @@ import {
   FileCode2,
   FileEdit,
   Search,
+  ShieldCheck,
   Terminal,
   Wand2,
   X,
 } from "lucide-react";
 import { getRegisteredEditorView } from "../lib/aiContext";
 import { useIdeStore } from "../store/useIdeStore";
-import type { AiFixTarget } from "../types/workspace";
+import type { AiEditPermissionMode, AiFixTarget } from "../types/workspace";
 
 interface MarkdownBlock {
   kind: "code" | "text" | "thought" | "table";
@@ -273,25 +274,27 @@ const ThoughtProcessCard = memo(function ThoughtProcessCard({
   steps: ActivityStep[];
   isStreaming?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   if (steps.length === 0) return null;
 
-  const analyzeCount = steps.filter((s) => s.kind === "analyze" || s.kind === "search").length;
-  const editCount = steps.filter((s) => s.kind === "edit").length;
-
-  const runCount = steps.filter((s) => s.kind === "run").length;
+  const analyzeCount = steps.filter((s) => s.kind === "analyze").length;
   const searchCount = steps.filter((s) => s.kind === "search").length;
+  const editCount = steps.filter((s) => s.kind === "edit").length;
+  const runCount = steps.filter((s) => s.kind === "run").length;
+  const thoughtCount = steps.filter((s) => s.kind === "thought").length;
 
   const summaryParts: string[] = [];
-  if (analyzeCount > 0 || searchCount > 0) summaryParts.push("Explored files");
-  if (runCount > 0) summaryParts.push("ran commands");
-  if (editCount > 0) summaryParts.push("edited files");
+  if (analyzeCount > 0) summaryParts.push(`${analyzeCount} analyzed`);
+  if (searchCount > 0) summaryParts.push(`${searchCount} searched`);
+  if (editCount > 0) summaryParts.push(`${editCount} edited`);
+  if (runCount > 0) summaryParts.push(`${runCount} ran`);
+  if (thoughtCount > 0) summaryParts.push(`${thoughtCount} thought`);
   const summaryText =
     summaryParts.length > 0
-      ? summaryParts.join(", ")
+      ? summaryParts.join(" · ")
       : isStreaming
       ? "Thinking…"
-      : `Thought process (${steps.length})`;
+      : `${steps.length} step${steps.length === 1 ? "" : "s"}`;
 
   return (
     <div
@@ -304,10 +307,10 @@ const ThoughtProcessCard = memo(function ThoughtProcessCard({
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="w-full h-7 px-2.5 flex items-center justify-between gap-2 text-[11px] hover:bg-[var(--hover)] transition-colors cursor-pointer"
+        className="w-full h-8 px-3 flex items-center justify-between gap-2 text-[11px] hover:bg-[var(--hover)] transition-colors cursor-pointer"
         style={{ color: "var(--text-muted)" }}
       >
-        <span className="flex items-center gap-1.5 min-w-0">
+        <span className="flex items-center gap-2 min-w-0">
           {expanded ? (
             <ChevronDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
           ) : (
@@ -318,9 +321,14 @@ const ThoughtProcessCard = memo(function ThoughtProcessCard({
             strokeWidth={1.5}
             style={{ color: "var(--accent)" }}
           />
-          <span className="truncate font-medium" style={{ color: "var(--text-secondary)" }}>
-            {summaryText}
-          </span>
+          <div className="flex flex-col min-w-0">
+            <span className="truncate font-medium" style={{ color: "var(--text-primary)" }}>
+              Agent is {isStreaming ? "thinking" : "done thinking"}
+            </span>
+            <span className="truncate text-[10px]" style={{ color: "var(--text-muted)" }}>
+              {summaryText}
+            </span>
+          </div>
         </span>
         <span className="mono-font text-[10px] shrink-0">
           {steps.length} {steps.length === 1 ? "step" : "steps"}
@@ -366,6 +374,83 @@ const ThoughtProcessCard = memo(function ThoughtProcessCard({
   );
 });
 
+const PermissionDialog = memo(function PermissionDialog({
+  filePath,
+  onAllow,
+  onCancel,
+}: {
+  filePath: string;
+  onAllow: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 pointer-events-none"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Allow AI to edit file?"
+    >
+      <div
+        className="pointer-events-auto absolute inset-0 bg-black/40 backdrop-blur-sm"
+        aria-hidden
+      />
+      <div
+        className="relative z-10 mcode-glass-palette rounded-xl border overflow-hidden shadow-2xl"
+        style={{
+          borderColor: "var(--accent-border)",
+          background: "var(--surface-card)",
+          width: "min(420px, 92vw)",
+          maxHeight: "90vh",
+          overflow: "hidden",
+        }}
+      >
+        <div className="px-4 py-3 border-b flex items-center gap-2 shrink-0" style={{ borderColor: "var(--line)" }}>
+          <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} strokeWidth={1.8} />
+          <span className="text-[12.5px] font-semibold truncate" style={{ color: "var(--text-primary)" }}>
+            Allow AI to edit file?
+          </span>
+        </div>
+        <div className="px-4 py-3 space-y-3">
+          <div>
+            <span className="block text-[10.5px] font-medium truncate" style={{ color: "var(--text-muted)" }}>
+              File
+            </span>
+            <span className="block mono-font text-[12px] truncate select-text" style={{ color: "var(--text-primary)" }}>
+              {filePath}
+            </span>
+          </div>
+          <div className="rounded-lg border p-2.5 text-[11px] leading-5 overflow-hidden" style={{ borderColor: "var(--line)", background: "var(--surface-base)" }}>
+            <span className="block text-[10px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
+              What will happen
+            </span>
+            <span style={{ color: "var(--text-secondary)" }}>
+              MCode AI will modify this file. Review the diff in the editor, then choose to accept or reject.
+            </span>
+          </div>
+          <div className="pt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="h-8 px-3 rounded-lg text-[12px] hover:bg-[var(--hover)] cursor-pointer"
+              style={{ color: "var(--text-secondary)", borderColor: "var(--line)" }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={onAllow}
+              className="h-8 px-3 rounded-lg text-[12px] font-medium hover:bg-[var(--hover)] cursor-pointer"
+              style={{ background: "var(--accent)", color: "#090b10" }}
+            >
+              Allow edit
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 const CodeBlockCard = memo(function CodeBlockCard({
   code,
   lang,
@@ -379,6 +464,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [applied, setApplied] = useState<"none" | "accepted" | "rejected">("none");
+  const [permissionOpen, setPermissionOpen] = useState(false);
 
   const resolvedFile = filePath ?? fixTarget?.filePath;
   const isDiff = lang === "diff" || lang === "patch";
@@ -389,7 +475,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
     setTimeout(() => setCopied(false), 1200);
   };
 
-  const handleAccept = () => {
+  const applyEdit = () => {
     const activeTarget = useIdeStore.getState().activeCenterTarget;
     const targetPath =
       resolvedFile ??
@@ -427,6 +513,17 @@ const CodeBlockCard = memo(function CodeBlockCard({
       modified,
     });
     setApplied("accepted");
+    setPermissionOpen(false);
+  };
+
+  const aiEditPermission: AiEditPermissionMode = useIdeStore((s) => s.generalSettings.aiEditPermission);
+
+  const handleAccept = () => {
+    if (aiEditPermission === "always-allow" && resolvedFile) {
+      applyEdit();
+      return;
+    }
+    setPermissionOpen(true);
   };
 
   const handleReject = () => {
@@ -540,6 +637,13 @@ const CodeBlockCard = memo(function CodeBlockCard({
           <code>{code}</code>
         )}
       </pre>
+      {permissionOpen && resolvedFile && (
+        <PermissionDialog
+          filePath={resolvedFile}
+          onAllow={applyEdit}
+          onCancel={() => setPermissionOpen(false)}
+        />
+      )}
     </div>
   );
 });

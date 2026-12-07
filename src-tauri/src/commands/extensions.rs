@@ -1,3 +1,4 @@
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -104,6 +105,82 @@ fn has_contributed_themes(manifest: &serde_json::Value) -> bool {
         .is_some_and(|arr| !arr.is_empty())
 }
 
+fn is_proprietary_extension(
+    id: &str,
+    namespace: &str,
+    name: &str,
+    display_name: &str,
+    description: &str,
+) -> bool {
+    let id_l = id.to_ascii_lowercase();
+    let ns_l = namespace.to_ascii_lowercase();
+    let name_l = name.to_ascii_lowercase();
+    let disp_l = display_name.to_ascii_lowercase();
+    let desc_l = description.to_ascii_lowercase();
+
+    const BLOCKED_NAMESPACES: &[&str] = &[
+        "antigravity",
+        "anthropic",
+        "anysphere",
+        "cursor",
+        "codeium",
+        "windsurf",
+        "tabnine",
+        "supermaven",
+        "augment",
+        "ms-vsliveshare",
+        "visualstudioexptteam",
+    ];
+    if BLOCKED_NAMESPACES.iter().any(|b| ns_l == *b) {
+        return true;
+    }
+
+    const BLOCKED_ID_PREFIXES: &[&str] = &[
+        "anthropic.claude-code",
+        "openai.chatgpt",
+        "github.copilot",
+        "github.codespaces",
+        "google.antigravity",
+        "googlecloudtools.antigravity",
+        "sourcegraph.cody",
+        "amazonwebservices.amazon-q",
+        "ms-vscode.vscode-copilot",
+        "ms-vscode-remote.remote-containers",
+        "ms-vscode-remote.vscode-remote-extensionpack",
+    ];
+    if BLOCKED_ID_PREFIXES.iter().any(|p| id_l.starts_with(p)) {
+        return true;
+    }
+
+    const BLOCKED_KEYWORDS: &[&str] = &[
+        "antigravity",
+        "claude-code",
+        "claude code",
+        "github copilot",
+        "copilot chat",
+        "cursor ai",
+        "windsurf",
+        "vsliveshare",
+        "live share",
+    ];
+    if BLOCKED_KEYWORDS
+        .iter()
+        .any(|kw| name_l.contains(kw) || disp_l.contains(kw) || id_l.contains(kw))
+    {
+        return true;
+    }
+
+    if desc_l.contains("requires vs code insiders")
+        || desc_l.contains("requires cursor")
+        || desc_l.contains("only works in antigravity")
+        || desc_l.contains("proprietary vs code api")
+    {
+        return true;
+    }
+
+    false
+}
+
 fn extract_vsix_bytes(bytes: &[u8], target_id: Option<&str>) -> Result<InstalledExtension, String> {
     let cursor = std::io::Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).map_err(|e| format!("Invalid VSIX archive: {e}"))?;
@@ -131,11 +208,12 @@ fn extract_vsix_bytes(bytes: &[u8], target_id: Option<&str>) -> Result<Installed
 
     let manifest: serde_json::Value =
         serde_json::from_str(&manifest_text).map_err(|e| format!("Invalid package.json: {e}"))?;
-    if !has_contributed_themes(&manifest) {
-        return Err(
-            "Only VS Code color theme plugins (.vsix with contributes.themes) are supported in MCode."
-                .to_string(),
-        );
+    let has_entry_or_contribs = has_contributed_themes(&manifest)
+        || manifest.get("contributes").is_some()
+        || manifest.get("main").and_then(|v| v.as_str()).is_some()
+        || manifest.get("browser").and_then(|v| v.as_str()).is_some();
+    if !has_entry_or_contribs {
+        return Err("Invalid VS Code extension: missing contributes or main entry.".to_string());
     }
     let publisher = manifest
         .get("publisher")
@@ -145,10 +223,28 @@ fn extract_vsix_bytes(bytes: &[u8], target_id: Option<&str>) -> Result<Installed
         .get("name")
         .and_then(|v| v.as_str())
         .unwrap_or("extension");
+    let display_name = manifest
+        .get("displayName")
+        .and_then(|v| v.as_str())
+        .unwrap_or(name);
+    let description = manifest
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let canonical_id = target_id
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("{publisher}.{name}"));
+    if is_proprietary_extension(&canonical_id, publisher, name, display_name, description)
+        || manifest
+            .get("enabledApiProposals")
+            .and_then(|v| v.as_array())
+            .is_some_and(|arr| !arr.is_empty())
+    {
+        return Err(format!(
+            "Extension '{canonical_id}' uses proprietary IDE-internal or proposed APIs not supported in MCode."
+        ));
+    }
 
     let safe_id = canonical_id
         .chars()
@@ -200,13 +296,27 @@ fn extract_vsix_bytes(bytes: &[u8], target_id: Option<&str>) -> Result<Installed
 }
 
 #[tauri::command]
-pub async fn search_openvsx(query: String) -> Result<Vec<OpenVsxItem>, String> {
+pub async fn search_openvsx(
+    query: String,
+    category: Option<String>,
+) -> Result<Vec<OpenVsxItem>, String> {
     let trimmed = query.trim();
+    let cat_param = category
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("All"))
+        .map(|c| format!("&category={}", c.replace(' ', "+")))
+        .unwrap_or_default();
+
     let url = if trimmed.is_empty() {
-        "https://open-vsx.org/api/-/search?category=Themes&sortBy=downloadCount&sortOrder=desc&size=24".to_string()
+        format!(
+            "https://open-vsx.org/api/-/search?sortBy=downloadCount&sortOrder=desc&size=24{cat_param}"
+        )
     } else {
         let encoded = trimmed.replace(' ', "+");
-        format!("https://open-vsx.org/api/-/search?category=Themes&query={encoded}&sortBy=downloadCount&sortOrder=desc&size=24")
+        format!(
+            "https://open-vsx.org/api/-/search?query={encoded}&sortBy=downloadCount&sortOrder=desc&size=24{cat_param}"
+        )
     };
 
     let client = reqwest::Client::builder()
@@ -236,12 +346,17 @@ pub async fn search_openvsx(query: String) -> Result<Vec<OpenVsxItem>, String> {
             let download_url = files.get("download")?.clone();
             let icon_url = files.get("icon").cloned();
             let id = format!("{}.{}", e.namespace, e.name);
+            let display_name = e.display_name.unwrap_or_else(|| e.name.clone());
+            let description = e.description.unwrap_or_default();
+            if is_proprietary_extension(&id, &e.namespace, &e.name, &display_name, &description) {
+                return None;
+            }
             Some(OpenVsxItem {
                 id,
                 namespace: e.namespace.clone(),
                 name: e.name.clone(),
-                display_name: e.display_name.unwrap_or_else(|| e.name.clone()),
-                description: e.description.unwrap_or_default(),
+                display_name,
+                description,
                 version: e.version.unwrap_or_else(|| "latest".to_string()),
                 download_url,
                 icon_url,
@@ -255,6 +370,7 @@ pub async fn search_openvsx(query: String) -> Result<Vec<OpenVsxItem>, String> {
 
 #[tauri::command]
 pub async fn install_vsix_url(
+    app: AppHandle,
     download_url: String,
     extension_id: String,
 ) -> Result<InstalledExtension, String> {
@@ -263,18 +379,54 @@ pub async fn install_vsix_url(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let bytes = client
+    let resp = client
         .get(&download_url)
         .send()
         .await
-        .map_err(|e| format!("VSIX download failed: {e}"))?
-        .bytes()
-        .await
-        .map_err(|e| format!("VSIX read failed: {e}"))?;
+        .map_err(|e| format!("VSIX download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("VSIX download returned HTTP {}", resp.status()));
+    }
 
-    tokio::task::spawn_blocking(move || extract_vsix_bytes(&bytes, Some(&extension_id)))
+    let total = resp.content_length().unwrap_or(0);
+    let mut downloaded: u64 = 0;
+    let mut bytes = Vec::with_capacity(total.min(8 * 1024 * 1024) as usize);
+    let mut stream = resp.bytes_stream();
+    let mut last_pct: u8 = 0;
+    let _ = app.emit(
+        "ext-install-progress",
+        serde_json::json!({ "id": &extension_id, "percent": 2 }),
+    );
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("VSIX read failed: {e}"))?;
+        downloaded += chunk.len() as u64;
+        bytes.extend_from_slice(&chunk);
+        if total > 0 {
+            let pct = ((downloaded as f64 / total as f64) * 85.0).round().min(85.0) as u8;
+            if pct > last_pct {
+                last_pct = pct;
+                let _ = app.emit(
+                    "ext-install-progress",
+                    serde_json::json!({ "id": &extension_id, "percent": pct }),
+                );
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "ext-install-progress",
+        serde_json::json!({ "id": &extension_id, "percent": 90 }),
+    );
+    let ext_id_clone = extension_id.clone();
+    let res = tokio::task::spawn_blocking(move || extract_vsix_bytes(&bytes, Some(&ext_id_clone)))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "ext-install-progress",
+        serde_json::json!({ "id": &extension_id, "percent": 100 }),
+    );
+    res
 }
 
 #[tauri::command]

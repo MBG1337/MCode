@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AtSign, FileCode2, Hash, Search, Terminal } from "lucide-react";
 import { getRegisteredEditorView } from "../lib/aiContext";
+import { requestExtFormat } from "../vscode/cmPluginBridge";
 import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
 import { useIdeStore, isHtmlPreviewFile } from "../store/useIdeStore";
@@ -192,6 +193,17 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
       { id: "toggle-wrap", label: "View: Toggle Word Wrap (Alt+Z)", group: "Editor", kind: "command", action: toggleWordWrap },
       { id: "toggle-tab-size", label: "Editor: Switch Indent Size (2 / 4 Spaces)", group: "Editor", kind: "command", action: toggleTabSize },
       { id: "save-all", label: "File: Save All Modified Files", group: "File", kind: "command", action: () => void saveAllFiles() },
+      {
+        id: "format-doc",
+        label: "Format Document (Extension Host)",
+        group: "Editor",
+        kind: "command",
+        action: () => {
+          if (activeFilePath) {
+            requestExtFormat(activeFilePath, useIdeStore.getState().tabSize);
+          }
+        },
+      },
       { id: "close-all-tabs", label: "File: Close All Editor Tabs", group: "File", kind: "command", action: closeAllTabs },
       { id: "toggle-fullscreen", label: "Toggle Fullscreen (F11)", group: "Window", kind: "command", action: onToggleFullscreen },
     ];

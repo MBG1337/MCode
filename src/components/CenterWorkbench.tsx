@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Columns2, FileCode2, GitCompare, Globe, Save, X } from "lucide-react";
+import { Columns2, FileCode2, GitCompare, Globe, Save, ShieldAlert, X } from "lucide-react";
 import { spring } from "../lib/motion";
-import { is3dModelFile, isHtmlPreviewFile, isImageFile, useIdeStore } from "../store/useIdeStore";
+import { is3dModelFile, isHtmlPreviewFile, isImageFile, isWorkspacePathTrusted, useIdeStore } from "../store/useIdeStore";
 import { CodeMirrorWorkbenchEditor } from "./CodeMirrorWorkbenchEditor";
 import { WelcomeScreen } from "./WelcomeScreen";
 
@@ -38,6 +38,12 @@ export function CenterWorkbench() {
   const previewTabOpen = useIdeStore((s) => s.previewTabOpen);
   const splitPreview = useIdeStore((s) => s.splitPreview);
   const detectedPreviewUrl = useIdeStore((s) => s.detectedPreviewUrl);
+  const extWebviews = useIdeStore((s) => s.extWebviews);
+  const closeExtWebview = useIdeStore((s) => s.closeExtWebview);
+  const trustedWorkspaces = useIdeStore((s) => s.trustedWorkspaces);
+  const restrictedWorkspaces = useIdeStore((s) => s.restrictedWorkspaces);
+  const trustWorkspace = useIdeStore((s) => s.trustWorkspace);
+  const restrictWorkspace = useIdeStore((s) => s.restrictWorkspace);
   const isLightTheme = useIdeStore((s) => s.appearance.isLightTheme);
   const ecoMode = useIdeStore((s) => s.ecoMode);
   const pluginRegistry = useIdeStore((s) => s.pluginRegistry);
@@ -57,6 +63,10 @@ export function CenterWorkbench() {
     projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
   const projectPath = activeProject?.path ?? "";
   const projectName = activeProject?.name ?? "MCode";
+  const showTrustBanner =
+    Boolean(projectPath) &&
+    !isWorkspacePathTrusted(projectPath, trustedWorkspaces) &&
+    !isWorkspacePathTrusted(projectPath, restrictedWorkspaces);
 
   const activeVsCodeTheme =
     pluginRegistry.themes.find((t) => t.id === activePluginThemeId) ?? null;
@@ -136,6 +146,14 @@ export function CenterWorkbench() {
           },
         ]
       : []),
+    ...extWebviews.map((wv) => ({
+      key: `special:webview:${wv.panelId}`,
+      label: wv.title || wv.viewType,
+      icon: <Globe className="w-3.5 h-3.5" strokeWidth={1.6} />,
+      active: activeTarget === `special:webview:${wv.panelId}`,
+      onSelect: () => onSelectTarget(`special:webview:${wv.panelId}`),
+      onClose: () => closeExtWebview(wv.panelId),
+    })),
   ];
 
   return (
@@ -245,6 +263,42 @@ export function CenterWorkbench() {
         </div>
       </div>
 
+      {/* Workspace Trust banner */}
+      {showTrustBanner && (
+        <div
+          className="px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[12px] shrink-0"
+          style={{
+            borderColor: "var(--line)",
+            background: "color-mix(in srgb, var(--accent-soft) 45%, var(--surface-base))",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldAlert className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="truncate">
+              Do you trust the authors of <strong>{projectName || projectPath}</strong>? Restricted Mode disables tasks and untrusted extensions.
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => trustWorkspace(projectPath)}
+              className="h-7 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer"
+              style={{ background: "var(--accent)", color: "#fff" }}
+            >
+              Trust Folder
+            </button>
+            <button
+              type="button"
+              onClick={() => restrictWorkspace(projectPath)}
+              className="h-7 px-2.5 rounded-lg border text-[11.5px] cursor-pointer hover:bg-[var(--hover)]"
+              style={{ borderColor: "var(--line)", color: "var(--text-primary)" }}
+            >
+              Restricted Mode
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* File path breadcrumb */}
       {activeFile && (
         <div
@@ -307,6 +361,22 @@ export function CenterWorkbench() {
             <Suspense fallback={<CenterPanelFallback />}>
               <PreviewPane />
             </Suspense>
+          ) : activeTarget?.startsWith("special:webview:") ? (
+            (() => {
+              const panelId = activeTarget.replace("special:webview:", "");
+              const panel = extWebviews.find((p) => p.panelId === panelId);
+              return panel ? (
+                <iframe
+                  key={panel.panelId}
+                  srcDoc={panel.html}
+                  title={panel.title}
+                  sandbox="allow-scripts allow-forms"
+                  className="w-full h-full border-0 bg-white"
+                />
+              ) : (
+                <WelcomeScreen />
+              );
+            })()
           ) : (
             <WelcomeScreen />
           )}

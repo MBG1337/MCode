@@ -62,6 +62,7 @@ import {
   type LoadedSnippet,
   type LoadedVsCodeTheme,
 } from "../vscode/cmPluginBridge";
+import { createTextMateHighlighterExtension } from "../vscode/textmateHighlighter";
 
 interface CodeMirrorWorkbenchEditorProps {
   filePath: string;
@@ -330,6 +331,46 @@ const gitDiffGutter = [
   }),
 ];
 
+class BreakpointGutterMarker extends GutterMarker {
+  toDOM() {
+    const el = document.createElement("div");
+    el.style.width = "8px";
+    el.style.height = "8px";
+    el.style.borderRadius = "999px";
+    el.style.background = "#ef4444";
+    el.style.margin = "5px 2px 0 2px";
+    el.style.cursor = "pointer";
+    return el;
+  }
+}
+
+const setBreakpointsEffect = StateEffect.define<number[]>();
+
+const breakpointsField = StateField.define<RangeSet<GutterMarker>>({
+  create() {
+    return RangeSet.empty;
+  },
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setBreakpointsEffect)) {
+        const builder = new RangeSetBuilder<GutterMarker>();
+        const doc = tr.state.doc;
+        const sorted = [...e.value].sort((a, b) => a - b);
+        let prev = -1;
+        for (const line of sorted) {
+          if (line >= 1 && line <= doc.lines && line !== prev) {
+            prev = line;
+            const from = doc.line(line).from;
+            builder.add(from, from, new BreakpointGutterMarker());
+          }
+        }
+        return builder.finish();
+      }
+    }
+    return value.map(tr.changes);
+  },
+});
+
 /* --- Active-Line Git Blame Virtual Text --- */
 class BlameWidget extends WidgetType {
   constructor(private readonly info: GitBlameInfo) {
@@ -572,21 +613,21 @@ const MCODE_EDITOR_THEME = EditorView.theme(
       lineHeight: "1.6",
     },
     ".cm-content": {
-      caretColor: "#7db9ff",
+      caretColor: "var(--accent)",
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       paddingTop: "10px",
       paddingBottom: "24px",
     },
     ".cm-cursor, .cm-dropCursor": {
-      borderLeftColor: "#7db9ff",
+      borderLeftColor: "var(--accent)",
       borderLeftWidth: "2px",
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-      backgroundColor: "rgba(2, 119, 235, 0.26)",
+      backgroundColor: "color-mix(in srgb, var(--accent) 26%, transparent)",
     },
     ".cm-matchingBracket": {
-      backgroundColor: "rgba(125, 185, 255, 0.2)",
-      outline: "1px solid rgba(125, 185, 255, 0.45)",
+      backgroundColor: "color-mix(in srgb, var(--accent) 20%, transparent)",
+      outline: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)",
       borderRadius: "3px",
     },
     ".cm-gutters": {
@@ -600,10 +641,10 @@ const MCODE_EDITOR_THEME = EditorView.theme(
       paddingLeft: "1px",
     },
     ".cm-activeLine": {
-      backgroundColor: "rgba(125, 185, 255, 0.055)",
+      backgroundColor: "color-mix(in srgb, var(--accent) 6%, transparent)",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "rgba(125, 185, 255, 0.08)",
+      backgroundColor: "color-mix(in srgb, var(--accent) 9%, transparent)",
       color: "var(--text-secondary)",
     },
     ".cm-tooltip": {
@@ -655,6 +696,8 @@ const MCODE_EDITOR_THEME = EditorView.theme(
   { dark: true }
 );
 
+const EMPTY_BREAKPOINTS: number[] = [];
+
 export function CodeMirrorWorkbenchEditor({
   filePath,
   fileName,
@@ -667,6 +710,8 @@ export function CodeMirrorWorkbenchEditor({
   const content = useIdeStore((s) => s.drafts[filePath] ?? "");
   const wordWrap = useIdeStore((s) => s.wordWrap);
   const tabSize = useIdeStore((s) => s.tabSize);
+  const grammars = useIdeStore((s) => s.pluginRegistry.grammars);
+  const fileBreakpoints = useIdeStore((s) => s.breakpointsByFile[filePath] ?? EMPTY_BREAKPOINTS);
   const updateDraft = useIdeStore((s) => s.updateDraft);
   const saveFile = useIdeStore((s) => s.saveFile);
   const setCursorPos = useIdeStore((s) => s.setCursorPos);
@@ -752,17 +797,29 @@ export function CodeMirrorWorkbenchEditor({
   useEffect(() => {
     let cancelled = false;
     const applyLang = async () => {
-      const ext = await loadLanguageExtension(languageId);
+      const [cmExt, tmExt] = await Promise.all([
+        loadLanguageExtension(languageId),
+        createTextMateHighlighterExtension(languageId, grammars, activeVsCodeTheme, isLightTheme).catch(
+          () => null
+        ),
+      ]);
       if (cancelled || !viewRef.current) return;
+      const combined = tmExt ? [...(cmExt ? [cmExt] : []), tmExt] : cmExt ?? [];
       viewRef.current.dispatch({
-        effects: langCompartment.reconfigure(ext ?? []),
+        effects: langCompartment.reconfigure(combined),
       });
     };
     void applyLang();
     return () => {
       cancelled = true;
     };
-  }, [languageId, langCompartment]);
+  }, [languageId, langCompartment, grammars, activeVsCodeTheme, isLightTheme]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: setBreakpointsEffect.of(fileBreakpoints) });
+  }, [fileBreakpoints]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -874,6 +931,18 @@ export function CodeMirrorWorkbenchEditor({
       highlightSelectionMatches(),
       vscodeKeymap,
       gitDiffGutter,
+      breakpointsField,
+      gutter({
+        class: "cm-bp-gutter",
+        markers: (view) => view.state.field(breakpointsField),
+        domEventHandlers: {
+          mousedown(view, line) {
+            const lineNo = view.state.doc.lineAt(line.from).number;
+            useIdeStore.getState().toggleBreakpoint(filePath, lineNo);
+            return true;
+          },
+        },
+      }),
       blameField,
       cursorListener,
       ...pluginExts,

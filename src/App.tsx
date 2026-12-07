@@ -1,3 +1,4 @@
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { ActivityBar } from "./components/ActivityBar";
@@ -16,7 +17,20 @@ import {
   setEcoMode,
   updateDiscordRpc,
 } from "./types/tauri";
-import { setOnExtHostUpdate } from "./vscode/cmPluginBridge";
+import {
+  listRemoteDir,
+  respondExtPrompt,
+  sendDapAction,
+  setOnDebugEvent,
+  setOnExtHostUpdate,
+  setOnExtNotification,
+  setOnExtPrompt,
+  setOnExtTreeView,
+  setOnExtWebview,
+  setOnRemoteDir,
+  setOnRemoteStatus,
+  type ExtPromptRequest,
+} from "./vscode/cmPluginBridge";
 
 const RightAiPanel = lazy(() =>
   import("./components/RightAiPanel").then((m) => ({ default: m.RightAiPanel }))
@@ -110,6 +124,8 @@ export function App() {
   const [windowAnimClass, setWindowAnimClass] = useState<
     "idle" | "minimizing" | "restoring" | "fullscreen"
   >("restoring");
+  const [extPrompt, setExtPrompt] = useState<ExtPromptRequest | null>(null);
+  const [extInputVal, setExtInputVal] = useState("");
 
   // Boot environment, AI keyring state, file watcher, and plugins without auto-opening exe directory
   useEffect(() => {
@@ -119,6 +135,44 @@ export function App() {
 
     setOnExtHostUpdate(() => {
       void useIdeStore.getState().reloadPlugins();
+    });
+    setOnExtNotification((level, msg) => {
+      useIdeStore
+        .getState()
+        .pushToast(
+          "Extension",
+          msg.slice(0, 140),
+          level === "error" || level === "warn" ? "warning" : "info"
+        );
+    });
+    setOnExtPrompt((req) => {
+      setExtInputVal(req.value ?? "");
+      setExtPrompt(req);
+    });
+    setOnExtTreeView((data) => {
+      useIdeStore.getState().setExtTreeView(data);
+    });
+    setOnExtWebview((panel) => {
+      useIdeStore.getState().upsertExtWebview(panel);
+    });
+    setOnDebugEvent((ev) => {
+      useIdeStore.getState().handleDebugEvent(ev);
+      if (ev.kind === "dap-event" && ev.event === "stopped") {
+        const threadId = typeof ev.body?.threadId === "number" ? ev.body.threadId : 1;
+        sendDapAction("stackTrace", { threadId, startFrame: 0, levels: 20 });
+      }
+    });
+    setOnRemoteStatus((st) => {
+      useIdeStore.getState().setRemoteStatus(st);
+      if (st.connected) {
+        useIdeStore.getState().pushToast("Remote", `Connected (${st.mode}: ${st.target || "default"})`, "info");
+        listRemoteDir("~");
+      } else if (st.error) {
+        useIdeStore.getState().pushToast("Remote Error", st.error, "warning");
+      }
+    });
+    setOnRemoteDir((dir) => {
+      useIdeStore.getState().setRemoteDir(dir);
     });
 
     void setEcoMode(useIdeStore.getState().ecoMode).catch(() => {});
@@ -171,9 +225,27 @@ export function App() {
         });
     }
 
+    // Global error handling: never let an uncaught error leave a blank screen.
+    // The ErrorBoundary catches React render errors; these handlers catch
+    // everything else (promise rejections, external script errors, etc.).
+    const onError = (event: ErrorEvent | string) => {
+      const msg = typeof event === "string" ? event : event?.message ?? String(event);
+      useIdeStore.getState().pushToast("Unexpected error", msg.slice(0, 200), "warning");
+      console.error("[MCode] Uncaught error:", msg);
+    };
+    const onUnhandledRejection = (reason: unknown) => {
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      useIdeStore.getState().pushToast("Unexpected error", msg.slice(0, 200), "warning");
+      console.error("[MCode] Unhandled rejection:", msg);
+    };
+    window.addEventListener("error", (e) => onError(e));
+    window.addEventListener("unhandledrejection", (e) => onUnhandledRejection(e.reason));
+
     return () => {
       cancelled = true;
       window.clearTimeout(deferTimer);
+      window.removeEventListener("error", (e) => onError(e));
+      window.removeEventListener("unhandledrejection", (e) => onUnhandledRejection(e.reason));
       unlistenFs?.();
       unlistenFocus?.();
     };
@@ -410,12 +482,12 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion={ecoMode || animationLevel === "off" ? "always" : "user"}>
-      <div
-        className={shellClass}
-        style={{
-          borderRadius: isMaximized || isFullscreen ? "0px" : `${borderRadius}px`,
-        }}
-      >
+        <div
+          className={shellClass}
+          style={{
+            borderRadius: isMaximized || isFullscreen ? "0px" : `${borderRadius}px`,
+          }}
+        >
         <div className="flex flex-col w-full h-full min-w-0">
           <TitleBar
             isMaximized={isMaximized}
@@ -468,7 +540,9 @@ export function App() {
 
             <div className="flex-1 min-w-0 flex flex-col">
               <div className="flex-1 min-h-0 flex mcode-region overflow-hidden">
-                <CenterWorkbench />
+                <ErrorBoundary onReset={() => void useIdeStore.getState().addProject()}>
+                  <CenterWorkbench />
+                </ErrorBoundary>
               </div>
 
               <AnimatePresence initial={false}>
@@ -625,6 +699,95 @@ export function App() {
             })}
           </AnimatePresence>
         </div>
+
+        {extPrompt && (
+          <div
+            className="fixed inset-0 z-[70] flex items-start justify-center pt-20 bg-black/50"
+            onClick={() => {
+              respondExtPrompt(extPrompt.reqId, undefined);
+              setExtPrompt(null);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-[480px] max-w-[calc(100vw-2rem)] rounded-2xl border mcode-glass-palette p-4 space-y-3 shadow-2xl"
+              style={{ borderColor: "var(--line-strong)" }}
+            >
+              <div className="text-[13px] font-medium" style={{ color: "var(--text-primary)" }}>
+                {extPrompt.kind === "quickpick"
+                  ? extPrompt.placeHolder || "Select an option"
+                  : extPrompt.prompt || "Enter value"}
+              </div>
+              {extPrompt.kind === "quickpick" ? (
+                <div className="max-h-64 overflow-y-auto space-y-1">
+                  {(extPrompt.items ?? []).map((item) => (
+                    <button
+                      key={item.index}
+                      type="button"
+                      onClick={() => {
+                        respondExtPrompt(extPrompt.reqId, item.index);
+                        setExtPrompt(null);
+                      }}
+                      className="w-full px-3 py-2 rounded-lg text-left hover:bg-[var(--hover)] cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <span className="text-[12.5px] truncate" style={{ color: "var(--text-primary)" }}>
+                        {item.label}
+                      </span>
+                      {item.description && (
+                        <span className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                          {item.description}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    respondExtPrompt(extPrompt.reqId, extInputVal);
+                    setExtPrompt(null);
+                  }}
+                  className="space-y-3"
+                >
+                  <input
+                    autoFocus
+                    type={extPrompt.password ? "password" : "text"}
+                    value={extInputVal}
+                    onChange={(e) => setExtInputVal(e.target.value)}
+                    placeholder={extPrompt.placeHolder || ""}
+                    className="w-full h-9 px-3 rounded-xl border text-[13px] outline-none"
+                    style={{
+                      borderColor: "var(--accent-border)",
+                      background: "var(--surface-base)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        respondExtPrompt(extPrompt.reqId, undefined);
+                        setExtPrompt(null);
+                      }}
+                      className="h-8 px-3 rounded-lg border text-[12px] cursor-pointer"
+                      style={{ borderColor: "var(--line)", color: "var(--text-secondary)" }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-8 px-3.5 rounded-lg text-[12px] font-medium cursor-pointer"
+                      style={{ background: "var(--accent)", color: "#ffffff" }}
+                    >
+                      OK
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </MotionConfig>
   );

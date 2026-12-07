@@ -18,6 +18,7 @@ import {
   installLocalVsix,
   installVsixUrl,
   killPty,
+  listenExtInstallProgress,
   listDirChildren,
   listDirTree,
   listInstalledExtensions,
@@ -32,12 +33,17 @@ import {
   searchWorkspaceText,
   sendNodeExtensionHost,
   setEcoMode as setBackendEcoMode,
+  startCollabHost,
+  startNodeExtensionHost,
+  stopCollabHost,
   streamWorkspaceFiles,
   uninstallExtension,
   watchWorkspace,
   writeTextFile,
+  type CollabHostInfo,
   type UpdateCheckResult,
 } from "../types/tauri";
+import { collabClient, type CollabMessage } from "../lib/collabClient";
 import type {
   ActiveFileStats,
   AgentProviderId,
@@ -66,7 +72,13 @@ import type {
 } from "../types/workspace";
 import {
   loadInstalledPluginsIntoRegistry,
+  syncFileBreakpoints,
+  type DebugEventPayload,
+  type ExtTreeViewData,
+  type ExtWebviewPanelData,
   type PluginRegistrySnapshot,
+  type RemoteDirPayload,
+  type RemoteStatusPayload,
 } from "../vscode/cmPluginBridge";
 import { DEFAULT_APPEARANCE, applyAppearanceToDom } from "./appearancePresets";
 import { getRegisteredEditorView } from "../lib/aiContext";
@@ -80,11 +92,26 @@ const APPEARANCE_STORAGE_KEY = "mcode.appearance.v8";
 const KEYBINDINGS_STORAGE_KEY = "mcode.keybindings.v1";
 const RPC_STORAGE_KEY = "mcode.discordRpc.v2";
 const PLUGIN_THEME_STORAGE_KEY = "mcode.pluginTheme.v1";
+const ICON_THEME_STORAGE_KEY = "mcode.iconTheme.v1";
 const ECO_STORAGE_KEY = "mcode.ecoMode.v1";
 const SETUP_STORAGE_KEY = "mcode.setupComplete.v1";
 const RECENT_PROJECTS_KEY = "mcode.recentProjects.v1";
 const LAST_TASK_STORAGE_KEY = "mcode.lastTaskId.v1";
 const CUSTOM_TASKS_STORAGE_KEY = "mcode.customTasks.v1";
+const TRUSTED_WORKSPACES_STORAGE_KEY = "mcode.trustedWorkspaces.v1";
+
+function normalizeTrustPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+export function isWorkspacePathTrusted(path: string, trusted: string[]): boolean {
+  if (!path) return true;
+  const norm = normalizeTrustPath(path);
+  return trusted.some((t) => {
+    const nt = normalizeTrustPath(t);
+    return norm === nt || norm.startsWith(`${nt}/`);
+  });
+}
 
 export interface CustomTask {
   id: string;
@@ -107,7 +134,15 @@ export const DEFAULT_RPC_CONFIG: DiscordRpcConfig = {
 function loadJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
-    if (raw) return { ...fallback, ...(JSON.parse(raw) as Partial<T>) };
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(fallback)) {
+        return (Array.isArray(parsed) ? parsed : fallback) as T;
+      }
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ...fallback, ...(parsed as Partial<T>) };
+      }
+    }
   } catch {
     // Ignore invalid storage
   }
@@ -241,9 +276,25 @@ interface IdeState {
   installedExtensions: InstalledExtension[];
   pluginRegistry: PluginRegistrySnapshot;
   activePluginThemeId: string | null;
+  activeIconThemeId: string | null;
+  extTreeViews: Record<string, ExtTreeViewData>;
+  extWebviews: ExtWebviewPanelData[];
+  breakpointsByFile: Record<string, number[]>;
+  debugSession: { sessionId: string; name: string; type: string; pausedThreadId?: number } | null;
+  debugOutput: string[];
+  debugFrames: Array<{ id: number; name: string; line: number; source?: { path?: string } }>;
+  remoteStatus: RemoteStatusPayload;
+  remoteDir: RemoteDirPayload | null;
+  trustedWorkspaces: string[];
+  restrictedWorkspaces: string[];
+  collabHost: CollabHostInfo | null;
+  collabConnected: boolean;
+  collabPeers: string[];
+  collabChat: Array<{ sender: string; text: string }>;
   extSearchResults: OpenVsxItem[];
   extSearching: boolean;
   extInstallingId: string | null;
+  extInstallProgress: number | null;
   extError: string | null;
 
   envInfo: EnvironmentInfo;
@@ -340,11 +391,28 @@ interface IdeState {
   runEslintScan: () => Promise<void>;
 
   reloadPlugins: () => Promise<void>;
-  searchExtensions: (query: string) => Promise<void>;
+  searchExtensions: (query: string, category?: string) => Promise<void>;
   installExtFromUrl: (item: OpenVsxItem) => Promise<void>;
   installExtLocal: () => Promise<void>;
   uninstallExt: (id: string) => Promise<void>;
   setActivePluginThemeId: (id: string | null) => void;
+  setActiveIconThemeId: (id: string | null) => void;
+  setExtTreeView: (data: ExtTreeViewData) => void;
+  upsertExtWebview: (panel: ExtWebviewPanelData) => void;
+  closeExtWebview: (panelId: string) => void;
+  toggleBreakpoint: (filePath: string, line: number) => void;
+  handleDebugEvent: (ev: DebugEventPayload) => void;
+  clearDebugOutput: () => void;
+  setRemoteStatus: (st: RemoteStatusPayload) => void;
+  setRemoteDir: (dir: RemoteDirPayload | null) => void;
+  trustWorkspace: (path: string) => void;
+  restrictWorkspace: (path: string) => void;
+  hostCollabSession: (hostName: string) => Promise<void>;
+  stopCollabSession: () => Promise<void>;
+  joinCollabSession: (url: string, roomCode: string, peerName: string) => void;
+  leaveCollabSession: () => void;
+  handleCollabMessage: (msg: CollabMessage) => void;
+  setCollabConnected: (connected: boolean, error?: string) => void;
 
   generalSettings: GeneralSettings;
   toasts: AppToast[];
@@ -367,6 +435,7 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   deleteConfirmation: true,
   terminalCloseConfirmation: true,
   quitShortcut: "hold",
+  aiEditPermission: "always-ask",
 };
 
 const initialAppearance = loadJson(APPEARANCE_STORAGE_KEY, DEFAULT_APPEARANCE);
@@ -523,7 +592,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   selectedCommit: null,
 
   installedExtensions: [],
-  pluginRegistry: { themes: [], snippets: [], commands: [], languageByExt: {} },
+  pluginRegistry: { themes: [], iconThemes: [], grammars: [], snippets: [], commands: [], languageByExt: {} },
   activePluginThemeId: (() => {
     try {
       return localStorage.getItem(PLUGIN_THEME_STORAGE_KEY);
@@ -531,9 +600,31 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       return null;
     }
   })(),
+  activeIconThemeId: (() => {
+    try {
+      return localStorage.getItem(ICON_THEME_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  })(),
+  extTreeViews: {},
+  extWebviews: [],
+  breakpointsByFile: {},
+  debugSession: null,
+  debugOutput: [],
+  debugFrames: [],
+  remoteStatus: { connected: false, mode: "local", target: "" },
+  remoteDir: null,
+  trustedWorkspaces: loadJson<string[]>(TRUSTED_WORKSPACES_STORAGE_KEY, []),
+  restrictedWorkspaces: [],
+  collabHost: null,
+  collabConnected: false,
+  collabPeers: [],
+  collabChat: [],
   extSearchResults: [],
   extSearching: false,
   extInstallingId: null,
+  extInstallProgress: null,
   extError: null,
 
   envInfo: { agents: [], runtimes: [] },
@@ -720,9 +811,36 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       leftBarTab: "explorer",
     }));
     const eco = get().ecoMode;
-    const lspStatus = await setBackendEcoMode(eco);
-    set({ lspStatus });
-    await get().refreshWorkspace(folder);
+    try {
+      const lspStatus = await setBackendEcoMode(eco);
+      set({ lspStatus });
+    } catch {
+      // Eco mode change failed non-fatally; continue opening the folder
+    }
+    // Always load the file tree first so the UI never shows a blank screen.
+    // Extension host startup is fire-and-forget: it must never block folder open.
+    await get().refreshWorkspace(folder).catch(() => {
+      // Refresh failure must not leave a blank screen
+    });
+    // Start the Node.js extension host in the background so VS Code extensions can load.
+    // Errors here are non-fatal: the folder still opens and the editor still works.
+    void (async () => {
+      try {
+        await startNodeExtensionHost(folder);
+        // Small delay to let the host process initialize
+        await new Promise((r) => setTimeout(r, 300));
+        const installed = await listInstalledExtensions().catch(() => [] as any[]);
+        for (const ext of installed) {
+          try {
+            await sendNodeExtensionHost({ type: "activate", extDir: ext.dir });
+          } catch {
+            // Individual extension activation failure is non-fatal
+          }
+        }
+      } catch {
+        // Extension host failed to start non-fatally; folder still opens
+      }
+    })();
   },
 
   refreshWorkspace: async (projectPath) => {
@@ -961,6 +1079,12 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     if (activeProj && !get().ecoMode) {
       const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
       const lang = ext === "rs" ? "rust" : ext === "ts" || ext === "tsx" ? "typescript" : ext;
+      void sendNodeExtensionHost({
+        type: "doc-open",
+        path: res.path,
+        content: res.content,
+        languageId: lang,
+      }).catch(() => {});
       void ensureLspForFile(activeProj.path, res.path)
         .then((status) => {
           set({ lspStatus: status });
@@ -983,6 +1107,22 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       };
     });
 
+    if (collabClient.isConnected()) {
+      const root = get().projects.find((p) => p.id === get().activeProjectId)?.path ?? "";
+      const normPath = path.replace(/\\/g, "/");
+      const normRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
+      const rel = normRoot && normPath.startsWith(normRoot + "/") ? normPath.slice(normRoot.length + 1) : normPath;
+      collabClient.sendFileSync(rel, content);
+    }
+
+    if (collabClient.isConnected()) {
+      const root = get().projects.find((p) => p.id === get().activeProjectId)?.path ?? "";
+      const normPath = path.replace(/\\/g, "/");
+      const normRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
+      const rel = normRoot && normPath.startsWith(normRoot + "/") ? normPath.slice(normRoot.length + 1) : normPath;
+      collabClient.sendFileSync(rel, content);
+    }
+
     // Debounce expensive word count & byte metrics by 200ms
     if (statsDebounceTimer !== null) window.clearTimeout(statsDebounceTimer);
     statsDebounceTimer = window.setTimeout(() => {
@@ -993,6 +1133,16 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       set({ activeFileStats: { lines, words, bytes } });
       if (get().autoSave) {
         void get().saveFile(path);
+      }
+      if (!get().ecoMode) {
+        const ext = path.split(".").pop()?.toLowerCase() ?? "";
+        const lang = ext === "rs" ? "rust" : ext === "ts" || ext === "tsx" ? "typescript" : ext;
+        void sendNodeExtensionHost({
+          type: "doc-change",
+          path,
+          content,
+          languageId: lang,
+        }).catch(() => {});
       }
     }, 200);
   },
@@ -1059,6 +1209,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         navIndex: Math.min(sliced.length - 1, 39),
       };
     });
+
     if (target && !target.startsWith("special:")) {
       const text = get().drafts[target] ?? "";
       set({
@@ -1068,6 +1219,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
           bytes: new Blob([text]).size,
         },
       });
+      if (!get().ecoMode) {
+        void sendNodeExtensionHost({ type: "active-editor", path: target }).catch(() => {});
+      }
     }
   },
   toggleAutoSave: () => set((state) => ({ autoSave: !state.autoSave })),
@@ -1392,6 +1546,11 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   runDetectedTask: (task) => {
     const s = get();
+    const activeProj = s.projects.find((p) => p.id === s.activeProjectId);
+    if (activeProj && !isWorkspacePathTrusted(activeProj.path, s.trustedWorkspaces)) {
+      s.pushToast("Restricted Mode", "Trust this workspace folder to run tasks and scripts.", "warning");
+      return;
+    }
     const all = [...s.workspaceTasks, ...s.customTasks];
     const target =
       task ??
@@ -1436,13 +1595,256 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     const activeTheme =
       snapshot.themes.find((t) => t.id === get().activePluginThemeId) ?? null;
     applyAppearanceToDom(get().appearance, activeTheme);
-    set({ installedExtensions: installed, pluginRegistry: snapshot });
+    let nextIconThemeId = get().activeIconThemeId;
+    if (nextIconThemeId && !snapshot.iconThemes.some((i) => i.id === nextIconThemeId)) {
+      nextIconThemeId = null;
+    }
+    if (!nextIconThemeId && snapshot.iconThemes.length > 0) {
+      nextIconThemeId = snapshot.iconThemes[0].id;
+    }
+    set({ installedExtensions: installed, pluginRegistry: snapshot, activeIconThemeId: nextIconThemeId });
   },
 
-  searchExtensions: async (query) => {
+  setActiveIconThemeId: (id) => {
+    try {
+      if (id) localStorage.setItem(ICON_THEME_STORAGE_KEY, id);
+      else localStorage.removeItem(ICON_THEME_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    set({ activeIconThemeId: id });
+  },
+
+  setExtTreeView: (data) =>
+    set((state) => ({
+      extTreeViews: { ...state.extTreeViews, [data.viewId]: data },
+    })),
+
+  upsertExtWebview: (panel) =>
+    set((state) => {
+      const exists = state.extWebviews.some((p) => p.panelId === panel.panelId);
+      const next = exists
+        ? state.extWebviews.map((p) => (p.panelId === panel.panelId ? panel : p))
+        : [...state.extWebviews, panel];
+      return {
+        extWebviews: next,
+        activeCenterTarget: `special:webview:${panel.panelId}`,
+      };
+    }),
+
+  closeExtWebview: (panelId) =>
+    set((state) => {
+      const next = state.extWebviews.filter((p) => p.panelId !== panelId);
+      const targetKey = `special:webview:${panelId}`;
+      const nextTarget =
+        state.activeCenterTarget === targetKey
+          ? state.openTabs[0]?.path ?? null
+          : state.activeCenterTarget;
+      return { extWebviews: next, activeCenterTarget: nextTarget };
+    }),
+
+  toggleBreakpoint: (filePath, line) =>
+    set((state) => {
+      const prev = state.breakpointsByFile[filePath] ?? [];
+      const exists = prev.includes(line);
+      const next = exists ? prev.filter((l) => l !== line) : [...prev, line].sort((a, b) => a - b);
+      syncFileBreakpoints(filePath, next);
+      return {
+        breakpointsByFile: { ...state.breakpointsByFile, [filePath]: next },
+      };
+    }),
+
+  handleDebugEvent: (ev) =>
+    set((state) => {
+      if (ev.kind === "session-started") {
+        return {
+          debugSession: {
+            sessionId: ev.sessionId || "",
+            name: ev.name || "Debug",
+            type: ev.type || "",
+          },
+          debugOutput: [...state.debugOutput, `[Debug] Started: ${ev.name || ev.type}`],
+          bottomOpen: true,
+          bottomTab: "debug",
+        };
+      }
+      if (ev.kind === "session-ended") {
+        return {
+          debugSession: null,
+          debugFrames: [],
+          debugOutput: [...state.debugOutput, `[Debug] Session ended.`],
+        };
+      }
+      if (ev.kind === "output" && ev.output) {
+        return {
+          debugOutput: [...state.debugOutput.slice(-300), ev.output.replace(/\r?\n$/, "")],
+        };
+      }
+      if (ev.kind === "dap-event") {
+        if (ev.event === "stopped") {
+          const threadId = typeof ev.body?.threadId === "number" ? ev.body.threadId : 1;
+          return {
+            debugSession: state.debugSession
+              ? { ...state.debugSession, pausedThreadId: threadId }
+              : null,
+            debugOutput: [
+              ...state.debugOutput,
+              `[Stopped] reason=${String(ev.body?.reason ?? "pause")} thread=${threadId}`,
+            ],
+          };
+        }
+        if (ev.event === "continued") {
+          return {
+            debugSession: state.debugSession
+              ? { ...state.debugSession, pausedThreadId: undefined }
+              : null,
+            debugFrames: [],
+          };
+        }
+        if (ev.event === "output" && typeof ev.body?.output === "string") {
+          return {
+            debugOutput: [...state.debugOutput.slice(-300), ev.body.output.replace(/\r?\n$/, "")],
+          };
+        }
+      }
+      if (ev.kind === "dap-response" && ev.command === "stackTrace") {
+        const frames = (ev.body?.stackFrames as Array<{ id: number; name: string; line: number; source?: { path?: string } }>) ?? [];
+        return { debugFrames: frames };
+      }
+      return {};
+    }),
+
+  clearDebugOutput: () => set({ debugOutput: [] }),
+
+  setRemoteStatus: (st) => set({ remoteStatus: st }),
+  setRemoteDir: (dir) => set({ remoteDir: dir }),
+
+  trustWorkspace: (path) => {
+    if (!path) return;
+    const prev = get().trustedWorkspaces;
+    const norm = normalizeTrustPath(path);
+    const next = prev.some((t) => normalizeTrustPath(t) === norm) ? prev : [...prev, path];
+    try {
+      localStorage.setItem(TRUSTED_WORKSPACES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+    set((state) => ({
+      trustedWorkspaces: next,
+      restrictedWorkspaces: state.restrictedWorkspaces.filter((r) => normalizeTrustPath(r) !== norm),
+    }));
+    void sendNodeExtensionHost({ type: "workspace-trust", trusted: true }).catch(() => {});
+    get().pushToast("Workspace Trusted", "Tasks, debuggers, and extensions are enabled.", "info");
+  },
+
+  restrictWorkspace: (path) => {
+    if (!path) return;
+    const norm = normalizeTrustPath(path);
+    const next = get().trustedWorkspaces.filter((t) => normalizeTrustPath(t) !== norm);
+    try {
+      localStorage.setItem(TRUSTED_WORKSPACES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+    set((state) => ({
+      trustedWorkspaces: next,
+      restrictedWorkspaces: state.restrictedWorkspaces.some((r) => normalizeTrustPath(r) === norm)
+        ? state.restrictedWorkspaces
+        : [...state.restrictedWorkspaces, path],
+    }));
+    void sendNodeExtensionHost({ type: "workspace-trust", trusted: false }).catch(() => {});
+    get().pushToast("Restricted Mode", "Task execution is disabled for this workspace.", "warning");
+  },
+
+  hostCollabSession: async (hostName) => {
+    const s = get();
+    const projectPath = s.projects.find((p) => p.id === s.activeProjectId)?.path ?? "";
+    const name = hostName.trim() || "Host";
+    try {
+      const info = await startCollabHost(projectPath, name);
+      collabClient.setListeners(
+        (msg) => get().handleCollabMessage(msg),
+        (connected, error) => get().setCollabConnected(connected, error)
+      );
+      collabClient.connect(info.localUrl, info.roomCode, name);
+      set({ collabHost: info, collabPeers: [name], collabChat: [] });
+      s.pushToast("Collab Server Started", `Room ${info.roomCode} · ${info.portForwardStatus}`, "info");
+    } catch (err) {
+      s.pushToast("Collab Error", err instanceof Error ? err.message : String(err), "warning");
+    }
+  },
+
+  stopCollabSession: async () => {
+    collabClient.disconnect();
+    await stopCollabHost().catch(() => {});
+    set({ collabHost: null, collabConnected: false, collabPeers: [] });
+  },
+
+  joinCollabSession: (url, roomCode, peerName) => {
+    collabClient.setListeners(
+      (msg) => get().handleCollabMessage(msg),
+      (connected, error) => get().setCollabConnected(connected, error)
+    );
+    collabClient.connect(url, roomCode, peerName || "Peer");
+  },
+
+  leaveCollabSession: () => {
+    collabClient.disconnect();
+    set({ collabConnected: false, collabPeers: [] });
+  },
+
+  setCollabConnected: (connected, error) => {
+    set({ collabConnected: connected });
+    if (error) {
+      get().pushToast("Collab", error, "warning");
+    }
+  },
+
+  handleCollabMessage: (msg) => {
+    if (msg.type === "join") {
+      set((state) => ({
+        collabPeers: state.collabPeers.includes(msg.sender)
+          ? state.collabPeers
+          : [...state.collabPeers, msg.sender],
+        collabChat: [...state.collabChat.slice(-100), { sender: "System", text: `${msg.sender} joined` }],
+      }));
+    } else if (msg.type === "leave") {
+      set((state) => ({
+        collabPeers: state.collabPeers.filter((p) => p !== msg.sender),
+        collabChat: [...state.collabChat.slice(-100), { sender: "System", text: `${msg.sender} left` }],
+      }));
+    } else if (msg.type === "chat" && msg.text) {
+      set((state) => ({
+        collabChat: [...state.collabChat.slice(-100), { sender: msg.sender, text: msg.text! }],
+      }));
+    } else if (msg.type === "sync-file" && msg.relPath && typeof msg.content === "string") {
+      const s = get();
+      const root = s.projects.find((p) => p.id === s.activeProjectId)?.path ?? "";
+      const rel = msg.relPath.replace(/\\/g, "/");
+      const targetPath =
+        s.openTabs.find((t) => t.path.replace(/\\/g, "/").endsWith("/" + rel) || t.path === rel)?.path ??
+        (root ? `${root.replace(/[\\/]+$/, "")}/${rel}` : `collab://${rel}`);
+      collabClient.markSuppressed(rel);
+      set((state) => {
+        const hasTab = state.openTabs.some((t) => t.path === targetPath);
+        const fileName = rel.split("/").pop() || rel;
+        return {
+          drafts: { ...state.drafts, [targetPath]: msg.content! },
+          openTabs: hasTab
+            ? state.openTabs
+            : [
+                ...state.openTabs,
+                { path: targetPath, name: fileName, isDirty: true, savedContent: msg.content!, bytes: msg.content!.length },
+              ],
+        };
+      });
+    }
+  },
+
+  searchExtensions: async (query, category) => {
     set({ extSearching: true, extError: null });
     try {
-      const extSearchResults = await searchOpenVsx(query);
+      const extSearchResults = await searchOpenVsx(query, category);
       set({ extSearchResults, extSearching: false });
     } catch (err) {
       set({
@@ -1453,14 +1855,21 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
 
   installExtFromUrl: async (item) => {
-    set({ extInstallingId: item.id, extError: null });
+    set({ extInstallingId: item.id, extInstallProgress: 1, extError: null });
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listenExtInstallProgress((ev) => {
+        if (ev.id === item.id) {
+          set({ extInstallProgress: ev.percent });
+        }
+      });
       await installVsixUrl(item.downloadUrl, item.id);
       await get().reloadPlugins();
     } catch (err) {
       set({ extError: err instanceof Error ? err.message : String(err) });
     } finally {
-      set({ extInstallingId: null });
+      unlisten?.();
+      set({ extInstallingId: null, extInstallProgress: null });
     }
   },
 

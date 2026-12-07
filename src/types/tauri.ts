@@ -515,9 +515,38 @@ export async function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url", { url });
 }
 
-export async function searchOpenVsx(query: string): Promise<OpenVsxItem[]> {
+export interface CollabHostInfo {
+  active: boolean;
+  port: number;
+  roomCode: string;
+  hostName: string;
+  workspacePath: string;
+  localUrl: string;
+  lanUrl: string | null;
+  publicUrl: string | null;
+  portForwardStatus: string;
+}
+
+export async function startCollabHost(workspacePath: string, hostName: string): Promise<CollabHostInfo> {
+  if (!isTauriRuntime()) {
+    throw new Error("Live Collab hosting requires the MCode desktop runtime.");
+  }
+  return invoke<CollabHostInfo>("start_collab_host", { workspacePath, hostName });
+}
+
+export async function stopCollabHost(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("stop_collab_host");
+}
+
+export async function getCollabStatus(): Promise<CollabHostInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<CollabHostInfo>("get_collab_status");
+}
+
+export async function searchOpenVsx(query: string, category?: string): Promise<OpenVsxItem[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<OpenVsxItem[]>("search_openvsx", { query });
+  return invoke<OpenVsxItem[]>("search_openvsx", { query, category: category ?? null });
 }
 
 export async function installVsixUrl(
@@ -525,6 +554,15 @@ export async function installVsixUrl(
   extensionId: string
 ): Promise<InstalledExtension> {
   return invoke<InstalledExtension>("install_vsix_url", { downloadUrl, extensionId });
+}
+
+export async function listenExtInstallProgress(
+  handler: (payload: { id: string; percent: number }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ id: string; percent: number }>("ext-install-progress", (ev) => {
+    handler(ev.payload);
+  });
 }
 
 export async function installLocalVsix(vsixPath: string): Promise<InstalledExtension> {

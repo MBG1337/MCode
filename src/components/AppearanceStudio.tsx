@@ -35,6 +35,7 @@ import {
   type WakaTimeStatus,
 } from "../types/tauri";
 import type {
+  AiEditPermissionMode,
   AiProviderId,
   AnimationLevel,
   AppearanceConfig,
@@ -82,12 +83,14 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 const ACCENT_SWATCHES = [
+  "#0277eb",
   "#38bdf8",
-  "#818cf8",
-  "#93b4d9",
+  "#a855f7",
+  "#f472b6",
+  "#fb7185",
   "#e5954b",
-  "#4cc38a",
-  "#ededed",
+  "#34d399",
+  "#f4f4f5",
 ];
 
 export function AppearanceStudio({
@@ -474,6 +477,25 @@ export function AppearanceStudio({
                         ]}
                       />
                     </SettingsRow>
+                  </SettingsGroup>
+
+                  <SettingsGroup title="AI Permissions">
+                    <SettingsRow
+                      title="AI file edits"
+                      description="Whether to ask before letting AI modify files in the editor."
+                    >
+                      <SettingsSelect
+                        value={general.aiEditPermission}
+                        onChange={(val) => setGeneral({ aiEditPermission: val as AiEditPermissionMode })}
+                        options={[
+                          { value: "always-ask", label: "Always ask" },
+                          { value: "always-allow", label: "Always allow" },
+                        ]}
+                      />
+                    </SettingsRow>
+                    <p className="text-[11px] leading-4" style={{ color: "var(--text-muted)" }}>
+                      "Always allow" lets AI apply code changes without a confirmation dialog.
+                    </p>
                   </SettingsGroup>
                 </>
               )}
@@ -1101,7 +1123,7 @@ export function AppearanceStudio({
                 <SettingsGroup title="About MCode">
                   <SettingsRow title="Version" description="Lightweight Tauri v2 + CodeMirror 6 IDE">
                     <span className="mono-font text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      v1.0.0
+                      v1.1.0
                     </span>
                   </SettingsRow>
                   <SettingsRow title="Author" description="Built with Rust, React, and TypeScript">

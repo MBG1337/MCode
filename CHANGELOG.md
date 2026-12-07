@@ -2,15 +2,42 @@
 
 Changes to MCode are listed here by release.
 
+## [1.1.0] - 2026-12-07
+
+### Added
+- **Plugin Store & Full VS Code Extension Compatibility**:
+  - Upgraded the sidebar to **Plugin Store (Open VSX)** with a live `%` download/install progress bar, contribution tags (`themes`, `icons`, `grammars`, `cmds`, `JS plugin`), and an automatic filter blocking proprietary IDE-internal extensions (Antigravity, Cursor, Copilot, Claude Code, Windsurf, Live Share, etc.).
+  - Removed the theme-only `.vsix` install restriction so language packs, grammars, icon themes, snippets, commands, formatters, and Node.js plugins install and activate.
+  - Added **TextMate Grammar** highlighting (`.tmLanguage.json` / `.tmLanguage`) powered by `vscode-textmate` and `vscode-oniguruma` WASM (`onig.wasm`) in CodeMirror 6.
+  - Added **File Icon Themes** (`contributes.iconThemes`) with SVG icon rendering in the Explorer and custom glassmorphic dropdowns for switching Plugin Themes and File Icon Themes.
+  - Added interactive `showQuickPick` / `showInputBox` modals, `registerTreeDataProvider` / `createTreeView`, and `createWebviewPanel` / `registerWebviewViewProvider` editor tabs.
+- **Debuggers (`vscode.debug` + DAP) & Remote (WSL / SSH)**:
+  - Implemented `vscode.debug` and a `Content-Length` DAP transport in `host.mjs`, a clickable breakpoint gutter (`cm-bp-gutter`), and the **Debug & Remote** drawer tab (Start, Continue, Step Over, Stop, Call Stack, Debug Console).
+  - Added `vscode.env.remoteName`, `registerFileSystemProvider`, `registerRemoteAuthorityResolver`, and WSL / SSH remote connection and directory browsing.
+- **Live Collaboration (`Collab`)**:
+  - Added an embedded RFC 6455 WebSocket relay server in Rust (`collab.rs`) with automatic LAN IP detection, UPnP IGD port forwarding, Cloudflared quick-tunnel fallback, 6-character room codes, live file sync, peer chat, and a 1-click **Collab** status bar button.
+- **Workspace Trust & Curated Themes**:
+  - Added **Workspace Trust & Restricted Mode** (`Trust Folder` / `Restricted Mode` banner, status bar shield toggle, task-execution guard, and `vscode.workspace.isTrusted`).
+  - Added **Cherry Blossom**, **Dark Purple**, **Monochrome**, **Emerald Forest**, **Amber Ember**, **Crimson Velvet**, and **Arctic Cyan** presets, plus an accent-adaptive `MCodeLogo`.
+
+### Fixed
+- Fixed `loadJson` in `useIdeStore.ts` converting persisted arrays (`trustedWorkspaces`, `customTasks`) into plain objects on startup, and wrapped root `<App />` in `ErrorBoundary` in `main.tsx`.
+- Fixed an infinite re-render loop in `CodeMirrorWorkbenchEditor.tsx` caused by an unstable `?? []` breakpoint selector fallback.
+
 ## [1.0.0] - 2026-12-04
 
 ### Added
 - Interactive spotlight setup tour (`SetupWizard`) with live theme, accent, density, motion, glassmorphism, power-saving, and VS Code import controls plus an inline `KeybindingEditor` (`src/lib/keybindings.ts`).
+- AI panel visibility improvements: agent thinking steps now render in a collapsible dropdown (showing analyze / search / edit / run / thought steps) instead of expanded by default, plus a live "Working" indicator with spinner when the agent is actively generating.
+- AI file-edit permissions: new "AI file edits" setting in Settings → General with "Always ask" (default) and "Always allow" modes. "Always ask" shows a confirmation dialog before AI applies code edits; "Always allow" applies them directly.
 - Full `package.json` script detection (`dev`, `start`, `preview`, `build`, `test`, `lint`, and custom scripts) with a split Run dropdown in the title bar that remembers the last-used command and lets you add custom commands with keyboard shortcuts.
 - Expanded VS Code menu bar (`File`, `Edit`, `Selection`, `View`, `Go`, `Run`, `Terminal`, `Help`) with Auto Save, Revert File, Close Folder, Back/Forward navigation (`Alt+Left` / `Alt+Right`), Next/Previous Problem (`F8` / `Shift+F8`), Run Active File, Run Selected Text, and multi-cursor/line-editing actions.
 - TypeScript/JS syntax highlighting inside Astro `--- ... ---` frontmatter blocks (`createAstroFrontmatterHighlight`).
 
 ### Fixed
+- Fixed blank/blue screen when opening a folder: `openWorkspaceFolder` now starts `refreshWorkspace` immediately (file tree loads first) and starts the Node.js extension host fire-and-forget in the background, so extension activation can never block folder open.
+- Added React `ErrorBoundary` around the editor workbench plus global `window.onerror` / `onunhandledrejection` handlers, so a crashing component or uncaught error shows a recovery UI instead of a blank screen.
+- Fixed VS Code extension support: the Node.js extension host is now started when opening a folder (`startNodeExtensionHost`), installed extensions are discovered and activated automatically, and the host shim gained `workspace.rootPath`, `workspace.rootUri`, `workspace.saveAll`, `env.machineId`, and `env.sessionId` for broader extension compatibility.
 - Fixed image preview blocking by adding `blob:` to Tauri's `img-src` CSP and encoding local images as data URLs in `ImageViewerPane`.
 - Fixed Next.js `/_next/hmr` `404` errors in the local preview proxy (`preview_proxy.rs`) by preserving `Connection: Upgrade` regardless of header order.
 - Removed the duplicate top-left logo and footer clipping in `SetupWizard`.

@@ -50,6 +50,7 @@ import {
   renameFsEntry,
   revealInExplorer,
 } from "../types/tauri";
+import { resolveIconDataUrl, type LoadedIconTheme } from "../vscode/cmPluginBridge";
 import type { FileNode, HistorySnapshotMeta } from "../types/workspace";
 
 const SearchPanel = lazy(() =>
@@ -106,9 +107,16 @@ export function LeftExplorerBar() {
   const installedExtensions = useIdeStore((s) => s.installedExtensions);
   const pluginThemes = useIdeStore((s) => s.pluginRegistry.themes);
   const activePluginThemeId = useIdeStore((s) => s.activePluginThemeId);
+  const pluginIconThemes = useIdeStore((s) => s.pluginRegistry.iconThemes);
+  const activeIconThemeId = useIdeStore((s) => s.activeIconThemeId);
+  const setActiveIconThemeId = useIdeStore((s) => s.setActiveIconThemeId);
+  const extTreeViews = useIdeStore((s) => s.extTreeViews);
+  const activeIconTheme =
+    pluginIconThemes.find((i) => i.id === activeIconThemeId) ?? null;
   const extSearchResults = useIdeStore((s) => s.extSearchResults);
   const extSearching = useIdeStore((s) => s.extSearching);
   const extInstallingId = useIdeStore((s) => s.extInstallingId);
+  const extInstallProgress = useIdeStore((s) => s.extInstallProgress);
   const extError = useIdeStore((s) => s.extError);
 
   const selectProject = useIdeStore((s) => s.selectProject);
@@ -229,7 +237,7 @@ export function LeftExplorerBar() {
               ? "Search"
               : activeTab === "git"
               ? "Source Control"
-              : "Themes"}
+              : "Plugin Store"}
           </span>
           {activeTab === "git" && gitOverview.changedFiles.length > 0 && (
             <span
@@ -514,15 +522,12 @@ export function LeftExplorerBar() {
                     </span>
 
                     <span className="w-4 flex items-center justify-center shrink-0" style={{ color: "var(--text-muted)" }}>
-                      {node.isDir ? (
-                        isOpen ? (
-                          <FolderOpen size={15} weight="duotone" />
-                        ) : (
-                          <Folder size={15} weight="duotone" />
-                        )
-                      ) : (
-                        <FileCode size={15} weight="regular" />
-                      )}
+                      <TreeEntryIcon
+                        iconTheme={activeIconTheme}
+                        name={node.name}
+                        isDir={node.isDir}
+                        isOpen={isOpen}
+                      />
                     </span>
 
                     <span className="truncate">{node.name}</span>
@@ -1227,20 +1232,50 @@ export function LeftExplorerBar() {
         </motion.div>
       ) : (
         <Suspense fallback={<PanelFallback />}>
-          <ExtensionsPanel
-            installed={installedExtensions}
-            themes={pluginThemes}
-            activeThemeId={activePluginThemeId}
-            searchResults={extSearchResults}
-            searching={extSearching}
-            installingId={extInstallingId}
-            error={extError}
-            onSearch={(q) => void searchExtensions(q)}
-            onInstallUrl={(item) => void installExtFromUrl(item)}
-            onInstallLocalVsix={() => void installExtLocal()}
-            onUninstall={(id) => void uninstallExt(id)}
-            onSelectTheme={setActivePluginThemeId}
-          />
+          <div className="flex-1 min-h-0 flex flex-col">
+            <ExtensionsPanel
+              installed={installedExtensions}
+              themes={pluginThemes}
+              activeThemeId={activePluginThemeId}
+              iconThemes={pluginIconThemes}
+              activeIconThemeId={activeIconThemeId}
+              searchResults={extSearchResults}
+              searching={extSearching}
+              installingId={extInstallingId}
+              installProgress={extInstallProgress}
+              error={extError}
+              onSearch={(q, cat) => void searchExtensions(q, cat)}
+              onInstallUrl={(item) => void installExtFromUrl(item)}
+              onInstallLocalVsix={() => void installExtLocal()}
+              onUninstall={(id) => void uninstallExt(id)}
+              onSelectTheme={setActivePluginThemeId}
+              onSelectIconTheme={setActiveIconThemeId}
+            />
+            {Object.values(extTreeViews).length > 0 && (
+              <div className="border-t max-h-52 overflow-y-auto p-2 space-y-2 shrink-0" style={{ borderColor: "var(--line)" }}>
+                {Object.values(extTreeViews).map((tv) => (
+                  <div key={tv.viewId} className="space-y-1">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--text-muted)" }}>
+                      {tv.viewId}
+                    </div>
+                    {tv.items.map((item, idx) => (
+                      <div
+                        key={`${tv.viewId}-${idx}`}
+                        title={item.tooltip || item.label}
+                        className="h-6 px-2 rounded flex items-center justify-between text-[11.5px] truncate hover:bg-[var(--hover)]"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        {item.description && (
+                          <span className="text-[10.5px] opacity-65 shrink-0">{item.description}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </Suspense>
       )}
     </aside>
@@ -1278,4 +1313,44 @@ function CtxBtn({
       )}
     </button>
   );
+}
+
+function TreeEntryIcon({
+  iconTheme,
+  name,
+  isDir,
+  isOpen,
+}: {
+  iconTheme: LoadedIconTheme | null;
+  name: string;
+  isDir: boolean;
+  isOpen: boolean;
+}) {
+  const [iconUrl, setIconUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!iconTheme) {
+      setIconUrl(null);
+      return;
+    }
+    void resolveIconDataUrl(iconTheme, name, isDir, isOpen).then((url) => {
+      if (!cancelled) setIconUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [iconTheme, name, isDir, isOpen]);
+
+  if (iconUrl) {
+    return <img src={iconUrl} alt="" className="w-4 h-4 object-contain shrink-0" />;
+  }
+  if (isDir) {
+    return isOpen ? (
+      <FolderOpen size={15} weight="duotone" />
+    ) : (
+      <Folder size={15} weight="duotone" />
+    );
+  }
+  return <FileCode size={15} weight="regular" />;
 }

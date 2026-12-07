@@ -5,7 +5,7 @@ import {
   GitBranch,
   Globe,
   MagnifyingGlass,
-  Palette,
+  PuzzlePiece,
   Sparkle,
   TerminalWindow,
 } from "@phosphor-icons/react";
@@ -80,11 +80,11 @@ export function ActivityBar() {
         <RailBtn
           active={leftBarOpen && leftBarTab === "extensions"}
           onClick={() => selectLeftTab("extensions")}
-          title="VS Code Themes (Open VSX)"
+          title="Plugin Store (Open VSX)"
           badge={installedExtCount > 0 ? installedExtCount : undefined}
           railId="left-rail"
         >
-          <Palette size={18} weight={leftBarOpen && leftBarTab === "extensions" ? "duotone" : "regular"} />
+          <PuzzlePiece size={18} weight={leftBarOpen && leftBarTab === "extensions" ? "duotone" : "regular"} />
         </RailBtn>
 
         {showPreviewBtn && (
