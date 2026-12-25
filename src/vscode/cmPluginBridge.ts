@@ -6,12 +6,15 @@ import {
 } from "@codemirror/autocomplete";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { linter, type Diagnostic } from "@codemirror/lint";
-import type { Extension } from "@codemirror/state";
-import { EditorView, hoverTooltip } from "@codemirror/view";
+import { RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, hoverTooltip, keymap, WidgetType, type DecorationSet } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import {
   listenExtHostMessages,
+  listenExtHostRpc,
   readExtensionFile,
+  readExtensionFileBase64,
+  replyExtHostRpc,
   sendNodeExtensionHost,
 } from "../types/tauri";
 import { getRegisteredEditorView } from "../lib/aiContext";
@@ -95,15 +98,20 @@ export interface ExtPromptRequest {
   items?: Array<{ index: number; label: string; description?: string; detail?: string }>;
 }
 
+export interface ExtTreeItemNode {
+  nodeId?: string;
+  label: string;
+  description?: string;
+  tooltip?: string;
+  collapsibleState?: number;
+  command?: string | null;
+  commandArgs?: unknown[];
+  children?: ExtTreeItemNode[];
+}
+
 export interface ExtTreeViewData {
   viewId: string;
-  items: Array<{
-    label: string;
-    description?: string;
-    tooltip?: string;
-    collapsibleState?: number;
-    command?: string | null;
-  }>;
+  items: ExtTreeItemNode[];
 }
 
 export interface ExtWebviewPanelData {
@@ -111,6 +119,59 @@ export interface ExtWebviewPanelData {
   viewType: string;
   title: string;
   html: string;
+}
+
+export interface ExtStatusBarItem {
+  id: string;
+  alignment?: number;
+  priority?: number;
+  visible: boolean;
+  text?: string;
+  tooltip?: string;
+  command?: string | null;
+}
+
+export interface ExtMessageRequest {
+  reqId: string;
+  level: string;
+  msg: string;
+  actions: string[];
+}
+
+export interface ExtOutputEvent {
+  channel: string;
+  text: string;
+  clear?: boolean;
+}
+
+export interface ExtProgressEvent {
+  id: string;
+  title?: string;
+  message?: string;
+  done?: boolean;
+}
+
+export interface ExtDecorationBatch {
+  uri: string;
+  key: string;
+  options?: {
+    backgroundColor?: string;
+    color?: string;
+    border?: string;
+    after?: { contentText?: string; color?: string; margin?: string };
+    before?: { contentText?: string; color?: string; margin?: string };
+  };
+  items: Array<{
+    range?: { start?: { line?: number; character?: number }; end?: { line?: number; character?: number } };
+    hoverMessage?: string;
+    renderOptions?: { after?: { contentText?: string; color?: string }; before?: { contentText?: string; color?: string } };
+  }>;
+}
+
+export interface ExtInlayHintItem {
+  position?: { line?: number; character?: number };
+  label: string;
+  kind?: number;
 }
 
 export interface DebugEventPayload {
@@ -160,18 +221,91 @@ interface HostEditItem {
   newText?: string;
 }
 
-const pendingCompletions = new Map<string, PendingReq<{ label: string; detail?: string; insertText?: string }[]>>();
+const pendingCompletions = new Map<string, PendingReq<{ label: string; detail?: string; insertText?: string; documentation?: string }[]>>();
 const pendingHovers = new Map<string, PendingReq<string[]>>();
+const pendingDefinitions = new Map<string, PendingReq<Array<{ path: string; range?: { start?: { line?: number; character?: number } } }>>>();
+const pendingInlayHints = new Map<string, PendingReq<ExtInlayHintItem[]>>();
 const diagnosticsByPath = new Map<string, HostDiagnosticItem[]>();
+const decorationsByPath = new Map<string, Map<string, ExtDecorationBatch>>();
 const registeredHostCommands = new Set<string>();
 
+const setExtDecorationsEffect = StateEffect.define<DecorationSet>();
+const setExtInlayHintsEffect = StateEffect.define<DecorationSet>();
+
+const extDecorationsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(val, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setExtDecorationsEffect)) return e.value;
+    }
+    return val.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const extInlayHintsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(val, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setExtInlayHintsEffect)) return e.value;
+    }
+    return val.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+class InlineGhostWidget extends WidgetType {
+  constructor(private readonly text: string, private readonly color?: string, private readonly isHint = false) {
+    super();
+  }
+  eq(other: InlineGhostWidget): boolean {
+    return other.text === this.text && other.color === this.color && other.isHint === this.isHint;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.textContent = this.text;
+    span.style.color = this.color || "rgba(148, 163, 184, 0.58)";
+    span.style.fontSize = this.isHint ? "11px" : "11.5px";
+    span.style.marginLeft = this.isHint ? "2px" : "12px";
+    span.style.marginRight = this.isHint ? "2px" : "0";
+    span.style.pointerEvents = "none";
+    span.style.userSelect = "none";
+    if (this.isHint) {
+      span.style.background = "rgba(148, 163, 184, 0.12)";
+      span.style.padding = "0 4px";
+      span.style.borderRadius = "3px";
+    }
+    return span;
+  }
+}
+
 let listenerInitialized = false;
+let hostHasActiveExtensions = false;
+
+export function setHostHasActiveExtensions(active: boolean): void {
+  hostHasActiveExtensions = active;
+}
+
+export function hasActiveCodeExtensions(): boolean {
+  return hostHasActiveExtensions;
+}
+
+const pendingRafDecorations = new Map<string, number>();
 let onHostUpdateCallback: (() => void) | null = null;
 let onExtNotificationCallback: ((level: string, msg: string) => void) | null = null;
 let onExtApplyEditsCallback: ((filePath: string, edits: HostEditItem[]) => void) | null = null;
 let onExtPromptCallback: ((req: ExtPromptRequest) => void) | null = null;
+let onExtMessageCallback: ((req: ExtMessageRequest) => void) | null = null;
 let onExtTreeViewCallback: ((data: ExtTreeViewData) => void) | null = null;
+let onExtTreeChildrenCallback: ((data: { viewId: string; parentNodeId: string; items: ExtTreeItemNode[] }) => void) | null = null;
 let onExtWebviewCallback: ((panel: ExtWebviewPanelData) => void) | null = null;
+let onExtWebviewPostMsgCallback: ((panelId: string, msg: unknown) => void) | null = null;
+let onExtWebviewDisposeCallback: ((panelId: string) => void) | null = null;
+let onExtStatusBarCallback: ((item: ExtStatusBarItem) => void) | null = null;
+let onExtOutputCallback: ((ev: ExtOutputEvent) => void) | null = null;
+let onExtProgressCallback: ((ev: ExtProgressEvent) => void) | null = null;
+let onExtOpenFileCallback: ((filePath: string, line?: number) => void) | null = null;
+let onExtTerminalSendCallback: ((name: string, text: string) => void) | null = null;
 let onDebugEventCallback: ((ev: DebugEventPayload) => void) | null = null;
 let onRemoteStatusCallback: ((st: RemoteStatusPayload) => void) | null = null;
 let onRemoteDirCallback: ((dir: RemoteDirPayload) => void) | null = null;
@@ -199,6 +333,81 @@ export function setOnExtTreeView(cb: (data: ExtTreeViewData) => void): void {
 
 export function setOnExtWebview(cb: (panel: ExtWebviewPanelData) => void): void {
   onExtWebviewCallback = cb;
+}
+
+export function setOnExtMessage(cb: (req: ExtMessageRequest) => void): void {
+  onExtMessageCallback = cb;
+}
+
+export function setOnExtTreeChildren(cb: (data: { viewId: string; parentNodeId: string; items: ExtTreeItemNode[] }) => void): void {
+  onExtTreeChildrenCallback = cb;
+}
+
+export function setOnExtWebviewPostMsg(cb: (panelId: string, msg: unknown) => void): void {
+  onExtWebviewPostMsgCallback = cb;
+}
+
+export function setOnExtWebviewDispose(cb: (panelId: string) => void): void {
+  onExtWebviewDisposeCallback = cb;
+}
+
+export function setOnExtStatusBar(cb: (item: ExtStatusBarItem) => void): void {
+  onExtStatusBarCallback = cb;
+}
+
+export function setOnExtOutput(cb: (ev: ExtOutputEvent) => void): void {
+  onExtOutputCallback = cb;
+}
+
+export function setOnExtProgress(cb: (ev: ExtProgressEvent) => void): void {
+  onExtProgressCallback = cb;
+}
+
+export function setOnExtOpenFile(cb: (filePath: string, line?: number) => void): void {
+  onExtOpenFileCallback = cb;
+}
+
+export function setOnExtTerminalSend(cb: (name: string, text: string) => void): void {
+  onExtTerminalSendCallback = cb;
+}
+
+export function respondExtMessage(reqId: string, index: number | undefined): void {
+  void sendNodeExtensionHost({ type: "message-response", reqId, index }).catch(() => {});
+}
+
+export function expandExtTreeNode(viewId: string, nodeId: string): void {
+  void sendNodeExtensionHost({ type: "tree-expand", viewId, nodeId }).catch(() => {});
+}
+
+export function postMessageToExtWebview(panelId: string, data: unknown): void {
+  void sendNodeExtensionHost({ type: "webview-message", panelId, data }).catch(() => {});
+}
+
+/**
+ * Injects VS Code's `acquireVsCodeApi()` bridge into extension webview HTML so
+ * interactive panels (Thunder Client, GitLens, previews) talk bidirectionally over postMessage.
+ */
+export function wrapWebviewHtml(panelId: string, html: string): string {
+  const shim = `<script>(function(){
+    if (window.acquireVsCodeApi) return;
+    let _state = undefined;
+    window.acquireVsCodeApi = function() {
+      return {
+        postMessage: function(msg) { window.parent.postMessage({ __mcodeWebview: true, panelId: ${JSON.stringify(panelId)}, data: msg }, "*"); },
+        getState: function() { return _state; },
+        setState: function(s) { _state = s; return s; }
+      };
+    };
+    window.addEventListener("message", function(ev) {
+      if (ev.data && ev.data.__mcodeToWebview && ev.data.panelId === ${JSON.stringify(panelId)}) {
+        window.dispatchEvent(new MessageEvent("message", { data: ev.data.msg }));
+      }
+    });
+  })();</script>`;
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head[^>]*>/i, (m) => `${m}${shim}`);
+  }
+  return `${shim}${html}`;
 }
 
 export function setOnDebugEvent(cb: (ev: DebugEventPayload) => void): void {
@@ -283,9 +492,91 @@ export function requestExtFormat(filePath: string, tabSize = 2): void {
   }).catch(() => {});
 }
 
+function rebuildDecorationsForFile(filePath: string): void {
+  if (pendingRafDecorations.has(filePath)) return;
+  const rafId = window.requestAnimationFrame(() => {
+    pendingRafDecorations.delete(filePath);
+    const view = getRegisteredEditorView(filePath);
+    if (!view) return;
+    const batches = decorationsByPath.get(filePath);
+    if (!batches || batches.size === 0) {
+      view.dispatch({ effects: setExtDecorationsEffect.of(Decoration.none) });
+      return;
+    }
+    const doc = view.state.doc;
+    const ops: Array<{ from: number; to: number; deco: Decoration }> = [];
+    for (const batch of batches.values()) {
+      const baseStyleParts: string[] = [];
+      if (batch.options?.backgroundColor) baseStyleParts.push(`background:${batch.options.backgroundColor}`);
+      if (batch.options?.color) baseStyleParts.push(`color:${batch.options.color}`);
+      if (batch.options?.border) baseStyleParts.push(`border:${batch.options.border}`);
+      const baseStyle = baseStyleParts.join(";");
+
+      for (const item of batch.items) {
+        const sLine = Math.max(1, Math.min((item.range?.start?.line ?? 0) + 1, doc.lines));
+        const eLine = Math.max(1, Math.min((item.range?.end?.line ?? sLine - 1) + 1, doc.lines));
+        const sObj = doc.line(sLine);
+        const eObj = doc.line(eLine);
+        const from = Math.min(sObj.to, sObj.from + (item.range?.start?.character ?? 0));
+        const to = Math.max(from, Math.min(eObj.to, eObj.from + (item.range?.end?.character ?? 0)));
+        if (baseStyle && to > from) {
+          ops.push({ from, to, deco: Decoration.mark({ attributes: { style: baseStyle, title: item.hoverMessage || "" } }) });
+        }
+        const afterText = item.renderOptions?.after?.contentText || batch.options?.after?.contentText;
+        if (afterText) {
+          ops.push({
+            from: eObj.to,
+            to: eObj.to,
+            deco: Decoration.widget({
+              widget: new InlineGhostWidget(afterText, item.renderOptions?.after?.color || batch.options?.after?.color),
+              side: 1,
+            }),
+          });
+        }
+      }
+    }
+    ops.sort((a, b) => a.from - b.from || a.to - b.to);
+    const builder = new RangeSetBuilder<Decoration>();
+    for (const op of ops) {
+      try { builder.add(op.from, op.to, op.deco); } catch {}
+    }
+    view.dispatch({ effects: setExtDecorationsEffect.of(builder.finish()) });
+  });
+  pendingRafDecorations.set(filePath, rafId);
+}
+
 export function ensureExtHostListener(): void {
   if (listenerInitialized) return;
   listenerInitialized = true;
+
+  // Handle RSCode `Blocking` MainThread RPC calls from Rust (`MainThreadClipboard`, etc.)
+  void listenExtHostRpc(async ({ req, rpcId, method, args }) => {
+    try {
+      if (rpcId === "MainThreadClipboard" && method === "$readText") {
+        const text = await navigator.clipboard.readText().catch(() => "");
+        await replyExtHostRpc(req, text);
+      } else if (rpcId === "MainThreadClipboard" && method === "$writeText") {
+        await navigator.clipboard.writeText(String(args?.[0] ?? "")).catch(() => {});
+        await replyExtHostRpc(req, null);
+      } else if (rpcId === "MainThreadDocuments" && method === "$tryOpenDocument") {
+        const p = String(args?.[0] ?? "");
+        if (p) onExtOpenFileCallback?.(p);
+        await replyExtHostRpc(req, true);
+      } else {
+        await replyExtHostRpc(req, null);
+      }
+    } catch (err) {
+      await replyExtHostRpc(req, null, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  // Listen to postMessage emitted by sandboxed extension webview iframes
+  window.addEventListener("message", (ev) => {
+    if (ev.data && ev.data.__mcodeWebview && typeof ev.data.panelId === "string") {
+      postMessageToExtWebview(ev.data.panelId, ev.data.data);
+    }
+  });
+
   void listenExtHostMessages(({ line }) => {
     try {
       const msg = JSON.parse(line) as { type: string; payload: Record<string, unknown> };
@@ -295,7 +586,7 @@ export function ensureExtHostListener(): void {
         if (resolver) {
           pendingCompletions.delete(reqId);
           resolver.resolve(
-            (msg.payload.items as { label: string; detail?: string; insertText?: string }[]) ?? []
+            (msg.payload.items as { label: string; detail?: string; insertText?: string; documentation?: string }[]) ?? []
           );
         }
       } else if (msg.type === "hover-result") {
@@ -305,6 +596,22 @@ export function ensureExtHostListener(): void {
           pendingHovers.delete(reqId);
           resolver.resolve((msg.payload.contents as string[]) ?? []);
         }
+      } else if (msg.type === "definition-result") {
+        const reqId = String(msg.payload.reqId ?? "");
+        const resolver = pendingDefinitions.get(reqId);
+        if (resolver) {
+          pendingDefinitions.delete(reqId);
+          resolver.resolve(
+            (msg.payload.locations as Array<{ path: string; range?: { start?: { line?: number; character?: number } } }>) ?? []
+          );
+        }
+      } else if (msg.type === "inlay-hints-result") {
+        const reqId = String(msg.payload.reqId ?? "");
+        const resolver = pendingInlayHints.get(reqId);
+        if (resolver) {
+          pendingInlayHints.delete(reqId);
+          resolver.resolve((msg.payload.hints as ExtInlayHintItem[]) ?? []);
+        }
       } else if (msg.type === "diagnostics") {
         const uri = String(msg.payload.uri ?? "");
         if (msg.payload.clear) {
@@ -313,6 +620,18 @@ export function ensureExtHostListener(): void {
           diagnosticsByPath.set(uri, (msg.payload.diagnostics as HostDiagnosticItem[]) ?? []);
         }
         onHostUpdateCallback?.();
+      } else if (msg.type === "editor-decorations") {
+        const batch = msg.payload as unknown as ExtDecorationBatch;
+        if (batch.uri && batch.key) {
+          if (!decorationsByPath.has(batch.uri)) decorationsByPath.set(batch.uri, new Map());
+          decorationsByPath.get(batch.uri)!.set(batch.key, batch);
+          rebuildDecorationsForFile(batch.uri);
+        }
+      } else if (msg.type === "editor-decorations-dispose") {
+        const key = String(msg.payload.key ?? "");
+        for (const [fp, map] of decorationsByPath.entries()) {
+          if (map.delete(key)) rebuildDecorationsForFile(fp);
+        }
       } else if (msg.type === "command-registered") {
         registeredHostCommands.add(String(msg.payload.id ?? ""));
         onHostUpdateCallback?.();
@@ -324,12 +643,37 @@ export function ensureExtHostListener(): void {
         const level = String(msg.payload.level ?? "info");
         const text = String(msg.payload.msg ?? "");
         if (text) onExtNotificationCallback?.(level, text);
+      } else if (msg.type === "message-request") {
+        onExtMessageCallback?.(msg.payload as unknown as ExtMessageRequest);
       } else if (msg.type === "prompt-request") {
         onExtPromptCallback?.(msg.payload as unknown as ExtPromptRequest);
       } else if (msg.type === "tree-view-data") {
         onExtTreeViewCallback?.(msg.payload as unknown as ExtTreeViewData);
+      } else if (msg.type === "tree-view-children") {
+        onExtTreeChildrenCallback?.(msg.payload as unknown as { viewId: string; parentNodeId: string; items: ExtTreeItemNode[] });
       } else if (msg.type === "webview-html") {
         onExtWebviewCallback?.(msg.payload as unknown as ExtWebviewPanelData);
+      } else if (msg.type === "webview-post-message") {
+        onExtWebviewPostMsgCallback?.(String(msg.payload.panelId ?? ""), msg.payload.msg);
+      } else if (msg.type === "webview-dispose") {
+        onExtWebviewDisposeCallback?.(String(msg.payload.panelId ?? ""));
+      } else if (msg.type === "status-bar-item") {
+        onExtStatusBarCallback?.(msg.payload as unknown as ExtStatusBarItem);
+      } else if (msg.type === "output") {
+        onExtOutputCallback?.(msg.payload as unknown as ExtOutputEvent);
+      } else if (msg.type === "progress-start") {
+        onExtProgressCallback?.({ id: String(msg.payload.id ?? ""), title: String(msg.payload.title ?? "Working…") });
+      } else if (msg.type === "progress-update") {
+        onExtProgressCallback?.({ id: String(msg.payload.id ?? ""), title: String(msg.payload.title ?? ""), message: String(msg.payload.message ?? "") });
+      } else if (msg.type === "progress-end") {
+        onExtProgressCallback?.({ id: String(msg.payload.id ?? ""), done: true });
+      } else if (msg.type === "open-file") {
+        const fp = String(msg.payload.path ?? "");
+        if (fp) onExtOpenFileCallback?.(fp);
+      } else if (msg.type === "clipboard-write") {
+        void navigator.clipboard.writeText(String(msg.payload.text ?? "")).catch(() => {});
+      } else if (msg.type === "terminal-send") {
+        onExtTerminalSendCallback?.(String(msg.payload.name ?? "Extension"), String(msg.payload.text ?? ""));
       } else if (msg.type === "debug-session-started") {
         onDebugEventCallback?.({
           kind: "session-started",
@@ -766,13 +1110,16 @@ function compileVsCodeTheme(
       normalizeColor(colors["titleBar.activeBackground"]) ??
       normalizeColor(colors["sideBar.background"]),
     surfaceCard:
+      normalizeColor(colors["menu.background"]) ??
       normalizeColor(colors["editorWidget.background"]) ??
+      normalizeColor(colors["sideBar.background"]) ??
       normalizeColor(colors["tab.inactiveBackground"]) ??
-      normalizeColor(colors["sideBar.background"]),
+      bg,
     surfaceElevated:
-      normalizeColor(colors["list.activeSelectionBackground"]) ??
-      normalizeColor(colors["tab.activeBackground"]) ??
-      normalizeColor(colors["editor.lineHighlightBackground"]),
+      normalizeColor(colors["menu.background"]) ??
+      normalizeColor(colors["editorWidget.background"]) ??
+      normalizeColor(colors["sideBar.background"]) ??
+      bg,
     textPrimary: fg,
     textMuted:
       normalizeColor(colors["descriptionForeground"]) ??
@@ -813,6 +1160,8 @@ export async function loadInstalledPluginsIntoRegistry(
   const languageByExt: Record<string, string> = {};
 
   for (const ext of extensions) {
+    // Respect RSCode-style enable/disable toggle without uninstalling
+    if (ext.enabled === false) continue;
     const contributes = (ext.manifest.contributes as Record<string, unknown> | undefined) ?? {};
 
     // 1. Color themes
@@ -945,6 +1294,16 @@ export async function loadInstalledPluginsIntoRegistry(
 
 const iconDataUrlCache = new Map<string, string | null>();
 
+function cacheIcon(key: string, url: string | null) {
+  // Large data URLs can outlive their theme even after the explorer closes.
+  if (url && url.length > 32_768) return;
+  if (iconDataUrlCache.size >= 128) {
+    const oldest = iconDataUrlCache.keys().next();
+    if (!oldest.done) iconDataUrlCache.delete(oldest.value);
+  }
+  iconDataUrlCache.set(key, url);
+}
+
 export async function resolveIconDataUrl(
   iconTheme: LoadedIconTheme | null,
   name: string,
@@ -986,16 +1345,24 @@ export async function resolveIconDataUrl(
     return iconDataUrlCache.get(cacheKey) ?? null;
   }
   try {
-    if (rel.toLowerCase().endsWith(".svg")) {
+    const lowerRel = rel.toLowerCase();
+    if (lowerRel.endsWith(".svg")) {
       const svg = await readExtensionFile(iconTheme.extensionDir, rel);
       const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-      iconDataUrlCache.set(cacheKey, url);
+      cacheIcon(cacheKey, url);
+      return url;
+    }
+    if (lowerRel.endsWith(".png") || lowerRel.endsWith(".webp") || lowerRel.endsWith(".gif")) {
+      const b64 = await readExtensionFileBase64(iconTheme.extensionDir, rel);
+      const mime = lowerRel.endsWith(".png") ? "image/png" : lowerRel.endsWith(".webp") ? "image/webp" : "image/gif";
+      const url = `data:${mime};base64,${b64}`;
+      cacheIcon(cacheKey, url);
       return url;
     }
   } catch {
     // Ignore missing icon
   }
-  iconDataUrlCache.set(cacheKey, null);
+  cacheIcon(cacheKey, null);
   return null;
 }
 
@@ -1014,7 +1381,8 @@ export function buildPluginEditorExtensions(
     if (!word && !context.explicit) return null;
 
     let hostCompletions: Completion[] = [];
-    if (!ecoMode) {
+    // Zero-IPC fast path when no JS code extensions are active
+    if (!ecoMode && hostHasActiveExtensions) {
       const reqId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const hostPromise = new Promise<{ label: string; detail?: string; insertText?: string }[]>((resolve) => {
         pendingCompletions.set(reqId, { resolve });
@@ -1051,7 +1419,7 @@ export function buildPluginEditorExtensions(
   };
 
   const extHostHover = hoverTooltip(async (view, pos) => {
-    if (ecoMode) return null;
+    if (ecoMode || !hostHasActiveExtensions) return null;
     const reqId = `hov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const lineObj = view.state.doc.lineAt(pos);
     const contentsPromise = new Promise<string[]>((resolve) => {
@@ -1107,9 +1475,60 @@ export function buildPluginEditorExtensions(
     return out;
   });
 
+  const extHostKeymap = keymap.of([
+    {
+      key: "F12",
+      preventDefault: true,
+      run: (view) => {
+        if (ecoMode || !hostHasActiveExtensions) return false;
+        const pos = view.state.selection.main.head;
+        const lineObj = view.state.doc.lineAt(pos);
+        const reqId = `def-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const p = new Promise<Array<{ path: string; range?: { start?: { line?: number; character?: number } } }>>((resolve) => {
+          pendingDefinitions.set(reqId, { resolve });
+          setTimeout(() => { if (pendingDefinitions.delete(reqId)) resolve([]); }, 600);
+        });
+        void sendNodeExtensionHost({
+          type: "provide-definition",
+          reqId,
+          path: filePath,
+          position: { line: lineObj.number - 1, character: pos - lineObj.from },
+        }).catch(() => pendingDefinitions.delete(reqId));
+        void p.then((locs) => {
+          if (locs[0]?.path) {
+            onExtOpenFileCallback?.(locs[0].path, (locs[0].range?.start?.line ?? 0) + 1);
+          }
+        });
+        return true;
+      },
+    },
+    {
+      key: "F2",
+      preventDefault: true,
+      run: (view) => {
+        if (ecoMode || !hostHasActiveExtensions) return false;
+        const pos = view.state.selection.main.head;
+        const lineObj = view.state.doc.lineAt(pos);
+        const nextName = window.prompt("Rename symbol to:");
+        if (!nextName?.trim()) return true;
+        void sendNodeExtensionHost({
+          type: "provide-rename",
+          reqId: `ren-${Date.now()}`,
+          path: filePath,
+          position: { line: lineObj.number - 1, character: pos - lineObj.from },
+          newName: nextName.trim(),
+        }).catch(() => {});
+        return true;
+      },
+    },
+  ]);
+
   return [
     autocompletion({ override: [completionSource] }),
     extHostHover,
     extHostLinter,
+    extDecorationsField,
+    extInlayHintsField,
+    extHostKeymap,
   ];
 }

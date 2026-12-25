@@ -8,6 +8,8 @@ import type {
   CliAgentStatus,
   DiscordRpcStatus,
   EnvironmentInfo,
+  ExtensionHostStatus,
+  ExtensionStoreConfig,
   FileContent,
   FileIndexBatch,
   FileNode,
@@ -544,9 +546,95 @@ export async function getCollabStatus(): Promise<CollabHostInfo | null> {
   return invoke<CollabHostInfo>("get_collab_status");
 }
 
-export async function searchOpenVsx(query: string, category?: string): Promise<OpenVsxItem[]> {
+export async function searchOpenVsx(
+  query: string,
+  category?: string,
+  storeId?: string
+): Promise<OpenVsxItem[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<OpenVsxItem[]>("search_openvsx", { query, category: category ?? null });
+  return invoke<OpenVsxItem[]>("search_openvsx", {
+    query,
+    category: category ?? null,
+    storeId: storeId ?? null,
+  });
+}
+
+export async function getExtensionStores(): Promise<ExtensionStoreConfig[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ExtensionStoreConfig[]>("get_extension_stores");
+}
+
+export async function saveExtensionStores(
+  stores: ExtensionStoreConfig[]
+): Promise<ExtensionStoreConfig[]> {
+  if (!isTauriRuntime()) return stores;
+  return invoke<ExtensionStoreConfig[]>("save_extension_stores", { stores });
+}
+
+export async function setExtensionEnabled(
+  extensionId: string,
+  enabled: boolean
+): Promise<InstalledExtension[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<InstalledExtension[]>("set_extension_enabled", { extensionId, enabled });
+}
+
+export async function readExtensionFileBase64(
+  extDir: string,
+  relPath: string
+): Promise<string> {
+  return invoke<string>("read_extension_file_base64", { extDir, relPath });
+}
+
+export async function getExtensionHostStatus(): Promise<ExtensionHostStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ExtensionHostStatus>("get_extension_host_status");
+}
+
+export async function activateExtensionEvent(
+  event: string,
+  workspacePath: string
+): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("activate_extension_event", { event, workspacePath });
+}
+
+export async function restartExtensionHost(
+  workspacePath: string
+): Promise<ExtensionHostStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ExtensionHostStatus>("restart_extension_host", { workspacePath });
+}
+
+export async function stopExtensionHost(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("stop_extension_host");
+}
+
+export async function replyExtHostRpc(
+  req: number,
+  result: unknown,
+  error?: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("reply_ext_host_rpc", { req, result: result ?? null, error: error ?? null });
+}
+
+export async function listenExtHostStatus(
+  cb: (status: ExtensionHostStatus) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<ExtensionHostStatus>("ext-host-status", (e) => cb(e.payload));
+}
+
+export async function listenExtHostRpc(
+  cb: (payload: { req: number; rpcId: string; method: string; args: unknown[]; blocking: boolean }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ req: number; rpcId: string; method: string; args: unknown[]; blocking: boolean }>(
+    "ext-host-rpc",
+    (e) => cb(e.payload)
+  );
 }
 
 export async function installVsixUrl(
@@ -567,6 +655,22 @@ export async function listenExtInstallProgress(
 
 export async function installLocalVsix(vsixPath: string): Promise<InstalledExtension> {
   return invoke<InstalledExtension>("install_local_vsix", { vsixPath });
+}
+
+export async function listVscodeExtensions(): Promise<import("./workspace").VsCodeExtensionCandidate[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<import("./workspace").VsCodeExtensionCandidate[]>("list_vscode_extensions");
+}
+
+export async function importVscodeExtensions(
+  extensionIds?: string[]
+): Promise<import("./workspace").ImportVsCodeResult> {
+  if (!isTauriRuntime()) {
+    return { imported: [], skipped: [], failed: [], sourceDir: null };
+  }
+  return invoke<import("./workspace").ImportVsCodeResult>("import_vscode_extensions", {
+    extensionIds: extensionIds ?? null,
+  });
 }
 
 export async function listInstalledExtensions(): Promise<InstalledExtension[]> {
@@ -625,9 +729,16 @@ export async function spawnPty(
   cwd?: string,
   shell?: string,
   cols = 100,
-  rows = 24
+  rows = 24,
+  tabId?: string
 ): Promise<string> {
-  return invoke<string>("spawn_pty", { cwd: cwd ?? null, shell: shell ?? null, cols, rows });
+  return invoke<string>("spawn_pty", {
+    cwd: cwd ?? null,
+    shell: shell ?? null,
+    cols,
+    rows,
+    tabId: tabId ?? null,
+  });
 }
 
 export async function writePty(id: string, data: string): Promise<void> {
@@ -640,6 +751,16 @@ export async function resizePty(id: string, cols: number, rows: number): Promise
 
 export async function killPty(id: string): Promise<void> {
   return invoke<void>("kill_pty", { id });
+}
+
+export async function killPtyByTab(tabId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("kill_pty_by_tab", { tabId });
+}
+
+export async function killAllPtys(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("kill_all_ptys");
 }
 
 export async function listenPtyOutput(
@@ -786,4 +907,15 @@ export async function downloadAndInstallUpdate(
   installerName: string
 ): Promise<string> {
   return invoke<string>("download_and_install_update", { installerUrl, installerName });
+}
+
+export async function isGpuiAvailable(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("is_gpui_available");
+}
+
+export async function switchToGpuiMode(workspacePath?: string | null): Promise<string> {
+  return invoke<string>("switch_to_gpui_mode", {
+    workspacePath: workspacePath ?? null,
+  });
 }

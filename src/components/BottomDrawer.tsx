@@ -47,6 +47,12 @@ export function BottomDrawer() {
   const lintLoading = useIdeStore((s) => s.lintLoading);
   const lintError = useIdeStore((s) => s.lintError);
   const envInfo = useIdeStore((s) => s.envInfo);
+  const extOutputChannels = useIdeStore((s) => s.extOutputChannels);
+  const outputChannelNames = Object.keys(extOutputChannels);
+  const [selectedOutput, setSelectedOutput] = useState("");
+  const activeOutputName = outputChannelNames.includes(selectedOutput)
+    ? selectedOutput
+    : outputChannelNames[0] ?? "";
   const debugSession = useIdeStore((s) => s.debugSession);
   const debugOutput = useIdeStore((s) => s.debugOutput);
   const debugFrames = useIdeStore((s) => s.debugFrames);
@@ -327,6 +333,30 @@ export function BottomDrawer() {
                 ))}
               </div>
             </div>
+
+            {outputChannelNames.length > 0 && (
+              <div className="t3-card p-3 space-y-2 md:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-medium text-[12px]">Extension Output Channels</div>
+                  <select
+                    value={activeOutputName}
+                    onChange={(e) => setSelectedOutput(e.target.value)}
+                    className="h-6 px-2 rounded border bg-transparent text-[11px] mono-font outline-none"
+                    style={{ borderColor: "var(--line)" }}
+                  >
+                    {outputChannelNames.map((name) => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </select>
+                </div>
+                <pre
+                  className="max-h-36 overflow-y-auto rounded border p-2 mono-font text-[11px] whitespace-pre-wrap"
+                  style={{ borderColor: "var(--line)", background: "var(--surface-base)" }}
+                >
+                  {extOutputChannels[activeOutputName] || ""}
+                </pre>
+              </div>
+            )}
           </div>
         )}
 

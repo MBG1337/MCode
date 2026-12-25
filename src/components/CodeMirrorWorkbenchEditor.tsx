@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
+import { startCompletion } from "@codemirror/autocomplete";
 import {
   copyLineDown,
   copyLineUp,
@@ -9,6 +10,7 @@ import {
   indentWithTab,
   moveLineDown,
   moveLineUp,
+  toggleBlockComment,
   toggleComment,
 } from "@codemirror/commands";
 import {
@@ -52,16 +54,19 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { Check, Wand2, X } from "lucide-react";
-import { buildCodeErrorPrompt, registerEditorView } from "../lib/aiContext";
+import { buildCodeErrorPrompt, getRegisteredEditorView, registerEditorView } from "../lib/aiContext";
 import { useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
+import { useLayoutStore } from "../core/layoutStore";
 import { gitBlameLine, gitLineMarkers } from "../types/tauri";
 import type { GitBlameInfo, GitLineMarker } from "../types/workspace";
 import {
   buildPluginEditorExtensions,
+  hasActiveCodeExtensions,
   type LoadedSnippet,
   type LoadedVsCodeTheme,
 } from "../vscode/cmPluginBridge";
+import { sendNodeExtensionHost } from "../types/tauri";
 import { createTextMateHighlighterExtension } from "../vscode/textmateHighlighter";
 
 interface CodeMirrorWorkbenchEditorProps {
@@ -530,10 +535,8 @@ function createDiagnosticAiExtension(
       pos,
       create() {
         const wrap = document.createElement("div");
-        wrap.className = "p-2 text-[12px] max-w-md space-y-2";
-        wrap.style.background = "var(--surface-card)";
+        wrap.className = "glass-overlay p-2 text-[12px] max-w-md space-y-2";
         wrap.style.color = "var(--text-primary)";
-        wrap.style.border = "1px solid var(--line)";
         wrap.style.borderRadius = "6px";
 
         const msg = document.createElement("div");
@@ -584,23 +587,23 @@ function createDiagnosticAiExtension(
 }
 
 const MCODE_SYNTAX_HIGHLIGHT = HighlightStyle.define([
-  { tag: [t.keyword, t.modifier, t.operatorKeyword], color: "#7db9ff" },
-  { tag: [t.controlKeyword, t.moduleKeyword], color: "#93c5fd" },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "#60a5fa" },
-  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: "#67e8f9" },
-  { tag: [t.string, t.special(t.string), t.regexp], color: "#6ee7b7" },
-  { tag: [t.number, t.bool, t.null, t.atom], color: "#fbbf24" },
-  { tag: [t.propertyName, t.attributeName], color: "#c4b5fd" },
-  { tag: [t.comment, t.lineComment, t.blockComment], color: "#647084", fontStyle: "italic" },
-  { tag: [t.operator, t.punctuation, t.bracket], color: "#94a3b8" },
-  { tag: [t.variableName, t.definition(t.variableName)], color: "#eef1f6" },
-  { tag: [t.heading, t.heading1, t.heading2, t.heading3], color: "#7db9ff", fontWeight: "700" },
-  { tag: [t.strong], color: "#f8fafc", fontWeight: "700" },
-  { tag: [t.emphasis], color: "#cbd5e1", fontStyle: "italic" },
-  { tag: [t.link, t.url], color: "#38bdf8", textDecoration: "underline" },
-  { tag: [t.monospace], color: "#6ee7b7" },
-  { tag: [t.quote], color: "#94a3b8", fontStyle: "italic" },
-  { tag: [t.invalid], color: "#f87171" },
+  { tag: [t.keyword, t.modifier, t.operatorKeyword], color: "#bb9af7" },
+  { tag: [t.controlKeyword, t.moduleKeyword], color: "#bb9af7" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "#7aa2f7" },
+  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: "#7dcfff" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "#9ece6a" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "#ff9e64" },
+  { tag: [t.propertyName, t.attributeName], color: "#a9b1d6" },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: "#565f89", fontStyle: "italic" },
+  { tag: [t.operator, t.punctuation, t.bracket], color: "#89ddff" },
+  { tag: [t.variableName, t.definition(t.variableName)], color: "#e6ebf5" },
+  { tag: [t.heading, t.heading1, t.heading2, t.heading3], color: "#7aa2f7", fontWeight: "700" },
+  { tag: [t.strong], color: "#e6ebf5", fontWeight: "700" },
+  { tag: [t.emphasis], color: "#c0caf5", fontStyle: "italic" },
+  { tag: [t.link, t.url], color: "#7dcfff", textDecoration: "underline" },
+  { tag: [t.monospace], color: "#9ece6a" },
+  { tag: [t.quote], color: "#9aa5ce", fontStyle: "italic" },
+  { tag: [t.invalid], color: "#f7768e" },
 ]);
 
 const MCODE_EDITOR_THEME = EditorView.theme(
@@ -610,30 +613,32 @@ const MCODE_EDITOR_THEME = EditorView.theme(
       color: "var(--text-primary)",
     },
     ".cm-scroller": {
-      lineHeight: "1.6",
+      lineHeight: "var(--editor-line-height, 1.5)",
+      fontFamily: "var(--editor-font-family, 'JetBrains Mono', 'Fira Code', monospace)",
     },
     ".cm-content": {
       caretColor: "var(--accent)",
-      fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
-      paddingTop: "10px",
-      paddingBottom: "24px",
+      fontFamily: "var(--editor-font-family, 'JetBrains Mono', 'Fira Code', monospace)",
+      fontVariantLigatures: "var(--editor-ligatures, normal)",
+      paddingTop: "6px",
+      paddingBottom: "36px",
     },
     ".cm-cursor, .cm-dropCursor": {
       borderLeftColor: "var(--accent)",
       borderLeftWidth: "2px",
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-      backgroundColor: "color-mix(in srgb, var(--accent) 26%, transparent)",
+      backgroundColor: "var(--bg-selection)",
     },
     ".cm-matchingBracket": {
-      backgroundColor: "color-mix(in srgb, var(--accent) 20%, transparent)",
-      outline: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)",
-      borderRadius: "3px",
+      backgroundColor: "color-mix(in srgb, var(--accent) 22%, transparent)",
+      outline: "1px solid color-mix(in srgb, var(--accent) 55%, transparent)",
+      borderRadius: "2px",
     },
     ".cm-gutters": {
-      backgroundColor: "rgba(9, 11, 16, 0.45)",
+      backgroundColor: "transparent",
       color: "var(--text-muted)",
-      borderRight: "1px solid var(--line)",
+      borderRight: "1px solid var(--border-subtle)",
       paddingRight: "4px",
     },
     ".cm-git-gutter": {
@@ -641,26 +646,26 @@ const MCODE_EDITOR_THEME = EditorView.theme(
       paddingLeft: "1px",
     },
     ".cm-activeLine": {
-      backgroundColor: "color-mix(in srgb, var(--accent) 6%, transparent)",
+      backgroundColor: "color-mix(in srgb, var(--accent) 5%, transparent)",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "color-mix(in srgb, var(--accent) 9%, transparent)",
+      backgroundColor: "transparent",
       color: "var(--text-secondary)",
     },
     ".cm-tooltip": {
-      backgroundColor: "rgba(14, 18, 28, 0.9)",
-      backdropFilter: "blur(var(--glass-blur))",
-      border: "1px solid var(--line)",
-      borderRadius: "10px",
+      backgroundColor: "var(--bg-overlay-solid)",
+      border: "1px solid var(--border-strong)",
+      borderRadius: "6px",
+      boxShadow: "var(--shadow-menu)",
     },
     ".cm-panels": {
-      backgroundColor: "rgba(12, 16, 26, 0.92)",
-      backdropFilter: "blur(var(--glass-blur))",
+      backgroundColor: "var(--bg-overlay-solid)",
       color: "var(--text-primary)",
-      borderBottom: "1px solid var(--line)",
+      borderBottom: "1px solid var(--border-subtle)",
+      boxShadow: "none",
     },
     ".cm-panel.cm-search": {
-      padding: "6px 10px",
+      padding: "5px 10px",
       display: "flex",
       flexWrap: "wrap",
       alignItems: "center",
@@ -669,32 +674,143 @@ const MCODE_EDITOR_THEME = EditorView.theme(
     },
     ".cm-panel.cm-search input, .cm-panel.cm-search button": {
       fontSize: "12px",
-      borderRadius: "6px",
-      border: "1px solid var(--line)",
-      backgroundColor: "rgba(255, 255, 255, 0.06)",
+      borderRadius: "4px",
+      border: "1px solid var(--border-strong)",
+      backgroundColor: "var(--bg-input)",
       color: "var(--text-primary)",
-      padding: "3px 8px",
+      padding: "2px 7px",
       outline: "none",
     },
+    ".cm-panel.cm-search input:focus": {
+      borderColor: "var(--border-focus)",
+    },
     ".cm-panel.cm-search button:hover": {
-      backgroundColor: "rgba(255, 255, 255, 0.12)",
+      backgroundColor: "var(--bg-hover)",
     },
     ".cm-selectionMatch": {
-      backgroundColor: "rgba(125, 185, 255, 0.18)",
+      backgroundColor: "color-mix(in srgb, var(--accent) 18%, transparent)",
       borderRadius: "2px",
     },
     ".cm-searchMatch": {
-      backgroundColor: "rgba(251, 191, 36, 0.28)",
-      outline: "1px solid rgba(251, 191, 36, 0.55)",
+      backgroundColor: "rgba(224, 175, 104, 0.24)",
+      outline: "1px solid rgba(224, 175, 104, 0.52)",
       borderRadius: "2px",
     },
     ".cm-searchMatch.cm-searchMatch-selected": {
-      backgroundColor: "rgba(2, 119, 235, 0.42)",
-      outline: "1px solid #7db9ff",
+      backgroundColor: "var(--accent-glow)",
+      outline: "1px solid var(--accent)",
     },
   },
   { dark: true }
 );
+
+/* --- VS Code Bracket Pair Colorization --- */
+function createBracketColorizer(): Extension {
+  const OPEN = new Set(["(", "[", "{"]);
+  const CLOSE = new Set([")", "]", "}"]);
+  const build = (view: EditorView): DecorationSet => {
+    const builder = new RangeSetBuilder<Decoration>();
+    const doc = view.state.doc;
+    let depth = 0;
+    for (const { from, to } of view.visibleRanges) {
+      // Limit scan range to prevent jank on massive lines/files
+      const sliceFrom = Math.max(0, from);
+      const sliceTo = Math.min(doc.length, to);
+      if (sliceTo - sliceFrom > 60_000) continue;
+      const text = doc.sliceString(sliceFrom, sliceTo);
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (OPEN.has(ch)) {
+          builder.add(
+            sliceFrom + i,
+            sliceFrom + i + 1,
+            Decoration.mark({ class: `cm-bp-${depth % 3}` })
+          );
+          depth++;
+        } else if (CLOSE.has(ch)) {
+          depth = Math.max(0, depth - 1);
+          builder.add(
+            sliceFrom + i,
+            sliceFrom + i + 1,
+            Decoration.mark({ class: `cm-bp-${depth % 3}` })
+          );
+        }
+      }
+    }
+    return builder.finish();
+  };
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = build(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = build(update.view);
+        }
+      }
+    },
+    { decorations: (v) => v.decorations }
+  );
+}
+
+/* --- Subtle Indent Guides --- */
+function createIndentGuides(tabSize: number): Extension {
+  const build = (view: EditorView): DecorationSet => {
+    const builder = new RangeSetBuilder<Decoration>();
+    const doc = view.state.doc;
+    for (const { from, to } of view.visibleRanges) {
+      let line = doc.lineAt(from);
+      while (line.from <= to) {
+        const text = line.text;
+        let spaces = 0;
+        for (let i = 0; i < text.length; i++) {
+          if (text[i] === " ") spaces++;
+          else if (text[i] === "\t") spaces += tabSize;
+          else break;
+        }
+        const guideCount = Math.floor(spaces / tabSize);
+        if (guideCount > 0 && spaces <= text.length) {
+          const step = tabSize;
+          for (let g = 0; g < guideCount; g++) {
+            const offset = g * step;
+            if (offset < text.length && text[offset] === " ") {
+              builder.add(
+                line.from + offset,
+                line.from + offset + 1,
+                Decoration.mark({
+                  attributes: {
+                    style: "box-shadow: inset 1px 0 0 rgba(128,128,128,0.22);",
+                  },
+                })
+              );
+            }
+          }
+        }
+        if (line.to >= doc.length) break;
+        line = doc.lineAt(line.to + 1);
+      }
+    }
+    return builder.finish();
+  };
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = build(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = build(update.view);
+        }
+      }
+    },
+    { decorations: (v) => v.decorations }
+  );
+}
+
+const SCOPE_LINE_RE = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:fn|function|class|struct|enum|trait|interface|impl|def|func)\s+[A-Za-z_]/;
 
 const EMPTY_BREAKPOINTS: number[] = [];
 
@@ -719,6 +835,7 @@ export function CodeMirrorWorkbenchEditor({
     s.pendingAiMerge?.filePath === filePath ? s.pendingAiMerge : null
   );
   const setPendingAiMerge = useIdeStore((s) => s.setPendingAiMerge);
+  const wbSettings = useLayoutStore((s) => s.settings);
 
   const viewRef = useRef<EditorView | null>(null);
   const langCompartment = useMemo(() => new Compartment(), []);
@@ -728,6 +845,7 @@ export function CodeMirrorWorkbenchEditor({
   const blameTimerRef = useRef<number | null>(null);
   const [codeAction, setCodeAction] = useState<CodeActionMenuState | null>(null);
   const [editorCtx, setEditorCtx] = useState<{ x: number; y: number } | null>(null);
+  const [stickyLines, setStickyLines] = useState<Array<{ lineNo: number; text: string }>>([]);
 
   const languageId = useMemo(
     () => inferLanguageId(fileName, languageByExt),
@@ -766,7 +884,10 @@ export function CodeMirrorWorkbenchEditor({
   useEffect(() => {
     return () => {
       if (blameTimerRef.current !== null) window.clearTimeout(blameTimerRef.current);
-      registerEditorView(filePath, null);
+      if (getRegisteredEditorView(filePath) === viewRef.current) {
+        registerEditorView(filePath, null);
+      }
+      viewRef.current = null;
     };
   }, [filePath]);
 
@@ -878,6 +999,40 @@ export function CodeMirrorWorkbenchEditor({
           selected,
         });
       }
+      if (update.docChanged && !ecoMode && hasActiveCodeExtensions()) {
+        // True minimal-byte range delta sync (zero full-file copy over IPC)
+        const changes: Array<{
+          from: number;
+          to: number;
+          insert: string;
+          startLine: number;
+          startChar: number;
+          endLine: number;
+          endChar: number;
+        }> = [];
+        const prevDoc = update.startState.doc;
+        update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+          const sObj = prevDoc.lineAt(Math.min(fromA, prevDoc.length));
+          const eObj = prevDoc.lineAt(Math.min(toA, prevDoc.length));
+          changes.push({
+            from: fromA,
+            to: toA,
+            insert: inserted.toString(),
+            startLine: sObj.number - 1,
+            startChar: fromA - sObj.from,
+            endLine: eObj.number - 1,
+            endChar: toA - eObj.from,
+          });
+        });
+        if (changes.length > 0) {
+          void sendNodeExtensionHost({
+            type: "doc-delta",
+            path: filePath,
+            languageId,
+            changes,
+          }).catch(() => {});
+        }
+      }
       if (ecoMode || !update.selectionSet) return;
       const lineNum = update.state.doc.lineAt(update.state.selection.main.head).number;
       if (blameTimerRef.current !== null) window.clearTimeout(blameTimerRef.current);
@@ -902,9 +1057,46 @@ export function CodeMirrorWorkbenchEditor({
       { key: "Shift-Alt-ArrowUp", run: copyLineUp, preventDefault: true },
       { key: "Shift-Alt-ArrowDown", run: copyLineDown, preventDefault: true },
       { key: "Mod-/", run: toggleComment, preventDefault: true },
+      { key: "Shift-Alt-a", run: toggleBlockComment, preventDefault: true },
       { key: "Mod-Shift-k", run: deleteLine, preventDefault: true },
       { key: "Mod-]", run: indentMore, preventDefault: true },
       { key: "Mod-[", run: indentLess, preventDefault: true },
+      { key: "Ctrl-Space", run: startCompletion, preventDefault: true },
+      {
+        key: "F2",
+        run: (view) => {
+          const pos = view.state.selection.main.head;
+          const word = view.state.wordAt(pos);
+          if (!word) return false;
+          const name = view.state.sliceDoc(word.from, word.to);
+          if (!name) return false;
+          useLayoutStore.getState().setRenameModal({ filePath, symbolName: name, from: word.from, to: word.to });
+          return true;
+        },
+        preventDefault: true,
+      },
+      {
+        key: "F12",
+        run: (view) => {
+          const pos = view.state.selection.main.head;
+          const word = view.state.wordAt(pos);
+          if (!word) return false;
+          const name = view.state.sliceDoc(word.from, word.to);
+          if (!name) return false;
+          const text = view.state.doc.toString();
+          const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const defRe = new RegExp(`(?:function|class|interface|type|const|let|var|fn|struct|enum|trait|def|func)\\s+${escaped}\\b`);
+          const m = defRe.exec(text);
+          if (m) {
+            view.dispatch({ selection: { anchor: m.index }, scrollIntoView: true });
+            return true;
+          }
+          useLayoutStore.getState().selectPrimaryView("search", true);
+          void useIdeStore.getState().runWorkspaceSearch(name, true);
+          return true;
+        },
+        preventDefault: true,
+      },
       indentWithTab,
       ...searchKeymap,
       ...foldKeymap,
@@ -926,6 +1118,8 @@ export function CodeMirrorWorkbenchEditor({
         indentUnit.of(" ".repeat(tabSize)),
       ]),
       bracketMatching(),
+      ...(wbSettings.bracketPairColorization ? [createBracketColorizer()] : []),
+      ...(wbSettings.indentGuides ? [createIndentGuides(tabSize)] : []),
       indentOnInput(),
       search({ top: true }),
       highlightSelectionMatches(),
@@ -956,6 +1150,8 @@ export function CodeMirrorWorkbenchEditor({
     ecoMode,
     activeVsCodeTheme,
     isLightTheme,
+    wbSettings.bracketPairColorization,
+    wbSettings.indentGuides,
     langCompartment,
     mergeCompartment,
     wrapCompartment,
@@ -963,6 +1159,55 @@ export function CodeMirrorWorkbenchEditor({
     handleAskAiForLine,
     setCursorPos,
   ]);
+
+  // Sticky Scroll scope detection on scroll
+  useEffect(() => {
+    if (!wbSettings.stickyScroll || ecoMode) {
+      setStickyLines([]);
+      return;
+    }
+    let rafId = 0;
+    let detach: (() => void) | undefined;
+    const updateSticky = () => {
+      const view = viewRef.current;
+      if (!view) return;
+      const topPos = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 4).from;
+      const topLineNo = view.state.doc.lineAt(topPos).number;
+      if (topLineNo <= 3) {
+        setStickyLines(prev => prev.length ? [] : prev);
+        return;
+      }
+      const scopes: Array<{ lineNo: number; text: string }> = [];
+      for (let ln = topLineNo - 1; ln >= 1 && scopes.length < 2; ln--) {
+        const lineText = view.state.doc.line(ln).text;
+        const trimmed = lineText.trim();
+        if (SCOPE_LINE_RE.test(trimmed)) {
+          const indent = lineText.length - lineText.trimStart().length;
+          if (indent === 0 || scopes.length === 0) {
+            scopes.unshift({ lineNo: ln, text: trimmed.slice(0, 90) });
+          }
+          if (indent === 0) break;
+        }
+      }
+      setStickyLines(prev => prev.length === scopes.length &&
+        prev.every((line, i) => line.lineNo === scopes[i].lineNo && line.text === scopes[i].text)
+        ? prev : scopes);
+    };
+    const attach = () => {
+      const scroller = viewRef.current?.scrollDOM;
+      if (!scroller) {
+        rafId = window.requestAnimationFrame(attach);
+        return;
+      }
+      scroller.addEventListener("scroll", updateSticky, { passive: true });
+      detach = () => scroller.removeEventListener("scroll", updateSticky);
+    };
+    attach();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      detach?.();
+    };
+  }, [wbSettings.stickyScroll, ecoMode, filePath]);
 
   return (
     <div
@@ -986,8 +1231,8 @@ export function CodeMirrorWorkbenchEditor({
         <div
           className="h-8 px-3 border-b flex items-center justify-between gap-2 text-[12px] shrink-0"
           style={{
-            borderColor: "var(--line)",
-            background: "var(--surface-elevated)",
+            borderColor: "var(--border-subtle)",
+            background: "var(--bg-overlay-solid)",
           }}
         >
           <span style={{ color: "var(--text-secondary)" }}>
@@ -1022,8 +1267,8 @@ export function CodeMirrorWorkbenchEditor({
                 }
                 setPendingAiMerge(null);
               }}
-              className="h-6 px-2.5 rounded flex items-center gap-1 text-[11px] border hover:bg-[var(--hover)] cursor-pointer"
-              style={{ borderColor: "var(--line)", color: "var(--text-muted)" }}
+              className="h-6 px-2.5 rounded-[4px] flex items-center gap-1 text-[11px] border hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ borderColor: "var(--border-strong)", color: "var(--text-muted)" }}
             >
               <X className="w-3 h-3" strokeWidth={1.5} />
               <span>Discard</span>
@@ -1032,8 +1277,48 @@ export function CodeMirrorWorkbenchEditor({
         </div>
       )}
 
-      <div className="flex-1 min-h-0 relative overflow-hidden flex">
-        <div className="flex-1 min-w-0 h-full overflow-hidden">
+      <div
+        className="flex-1 min-h-0 relative overflow-hidden flex"
+        style={{
+          fontSize: `${wbSettings.fontSize}px`,
+          ["--editor-font-family" as string]: wbSettings.fontFamily,
+          ["--editor-line-height" as string]: String(wbSettings.lineHeight),
+          ["--editor-ligatures" as string]: wbSettings.fontLigatures ? "normal" : "none",
+        }}
+      >
+        <div className="flex-1 min-w-0 h-full overflow-hidden relative">
+          {stickyLines.length > 0 && wbSettings.stickyScroll && !ecoMode && (
+            <div
+              className="absolute top-0 left-0 right-0 z-10 border-b mono-font text-[12px] pointer-events-auto"
+              style={{
+                background: "var(--bg-editor-solid)",
+                borderColor: "var(--border-subtle)",
+                boxShadow: "0 4px 12px rgba(0, 0, 0, 0.28)",
+              }}
+            >
+              {stickyLines.map((sl) => (
+                <button
+                  key={sl.lineNo}
+                  type="button"
+                  onClick={() => {
+                    const v = viewRef.current;
+                    if (!v) return;
+                    const pos = v.state.doc.line(Math.min(sl.lineNo, v.state.doc.lines)).from;
+                    v.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+                    v.focus();
+                  }}
+                  className="w-full h-[20px] px-3 flex items-center gap-2 text-left truncate hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <span className="w-7 text-right text-[11px] shrink-0" style={{ color: "var(--text-muted)" }}>
+                    {sl.lineNo}
+                  </span>
+                  <span className="truncate">{sl.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <CodeMirror
             value={content}
             height="100%"
@@ -1047,38 +1332,33 @@ export function CodeMirrorWorkbenchEditor({
               if (cached) {
                 view.dispatch({ effects: langCompartment.reconfigure(cached) });
               }
-              window.setTimeout(() => {
-                if (viewRef.current === view) refreshGitMarkers();
-              }, 120);
             }}
             onChange={(val) => {
               updateDraft(filePath, val);
             }}
             basicSetup={{
-              lineNumbers: true,
+              lineNumbers: wbSettings.lineNumbers !== "off",
               highlightActiveLineGutter: true,
               foldGutter: true,
               autocompletion: false,
             }}
           />
         </div>
-        {!ecoMode && <EditorMinimap content={content} viewRef={viewRef} />}
+        {!ecoMode && wbSettings.minimap && <EditorMinimap content={content} viewRef={viewRef} />}
       </div>
 
       {codeAction && (
         <div
-          className="fixed z-40 rounded-md border p-1 min-w-56"
+          className="glass-overlay vscode-menu-enter fixed z-40 rounded-[6px] p-1 min-w-56"
           style={{
             left: Math.min(codeAction.x, window.innerWidth - 260),
             top: Math.min(codeAction.y, window.innerHeight - 90),
-            background: "var(--surface-card)",
-            borderColor: "var(--line)",
           }}
         >
           <button
             type="button"
             onClick={() => handleAskAiForLine(codeAction.line, codeAction.message)}
-            className="w-full h-7 px-2 rounded flex items-center gap-2 text-[12px] hover:bg-[var(--hover)] transition-colors cursor-pointer text-left"
+            className="w-full h-7 px-2 rounded-[4px] flex items-center gap-2 text-[12px] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
             style={{ color: "var(--accent)" }}
           >
             <Wand2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
@@ -1101,9 +1381,8 @@ export function CodeMirrorWorkbenchEditor({
             style={{
               left: Math.min(editorCtx.x, window.innerWidth - 220),
               top: Math.min(editorCtx.y, window.innerHeight - 250),
-              borderColor: "var(--line)",
             }}
-            className="fixed w-52 p-1.5 rounded-xl border mcode-glass-popover shadow-2xl text-[12px] space-y-0.5"
+            className="glass-overlay vscode-menu-enter fixed w-52 p-1 rounded-[6px] text-[12px] space-y-0.5"
           >
             {[
               {
@@ -1164,7 +1443,7 @@ export function CodeMirrorWorkbenchEditor({
                   item.run();
                   setEditorCtx(null);
                 }}
-                className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--hover)] cursor-pointer"
+                className="w-full h-[24px] px-2.5 rounded-[4px] flex items-center justify-between hover:bg-[var(--bg-hover)] cursor-pointer"
                 style={{ color: "var(--text-primary)" }}
               >
                 <span>{item.label}</span>
@@ -1173,7 +1452,7 @@ export function CodeMirrorWorkbenchEditor({
                 </span>
               </button>
             ))}
-            <div className="my-1 border-t" style={{ borderColor: "var(--line)" }} />
+            <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
             <button
               type="button"
               onClick={() => {
@@ -1183,7 +1462,7 @@ export function CodeMirrorWorkbenchEditor({
                 }
                 setEditorCtx(null);
               }}
-              className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--hover)] cursor-pointer"
+              className="w-full h-[24px] px-2.5 rounded-[4px] flex items-center justify-between hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
               <span>Find in File</span>
@@ -1200,7 +1479,7 @@ export function CodeMirrorWorkbenchEditor({
                 }
                 setEditorCtx(null);
               }}
-              className="w-full h-7 px-2.5 rounded-lg flex items-center justify-between hover:bg-[var(--hover)] cursor-pointer"
+              className="w-full h-[24px] px-2.5 rounded-[4px] flex items-center justify-between hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
               <span>Toggle Comment</span>
@@ -1228,30 +1507,35 @@ function EditorMinimap({
   const draggingRef = useRef(false);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const frame = window.requestAnimationFrame(() => {
+      const doc = viewRef.current?.state.doc;
+      if (doc && canvasRef.current) drawMinimap(canvasRef.current, doc);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [content, viewRef]);
+
+  function drawMinimap(canvas: HTMLCanvasElement, doc: EditorState["doc"]) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const lines = content.split("\n");
     const width = 76;
     const lineHeight = 2.4;
-    const maxRenderLines = Math.min(lines.length, 600);
+    const maxRenderLines = Math.min(doc.lines, 600);
     const height = Math.max(200, Math.ceil(maxRenderLines * lineHeight) + 12);
 
-    canvas.width = width;
-    canvas.height = height;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     ctx.clearRect(0, 0, width, height);
 
-    const step = lines.length > 600 ? lines.length / 600 : 1;
+    const step = doc.lines > 600 ? doc.lines / 600 : 1;
     for (let i = 0; i < maxRenderLines; i++) {
-      const rawLine = lines[Math.floor(i * step)] ?? "";
+      const rawLine = doc.line(1 + Math.floor(i * step)).text;
       const trimmed = rawLine.trimStart();
       if (!trimmed) continue;
       const indent = Math.min(18, rawLine.length - trimmed.length);
       const len = Math.min(54, Math.max(4, trimmed.length * 0.65));
       if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("/*")) {
-        ctx.fillStyle = "rgba(113, 113, 122, 0.48)";
+        ctx.fillStyle = "rgba(86, 95, 137, 0.48)";
       } else if (
         trimmed.startsWith("export ") ||
         trimmed.startsWith("import ") ||
@@ -1259,16 +1543,17 @@ function EditorMinimap({
         trimmed.startsWith("pub fn ") ||
         trimmed.startsWith("const ")
       ) {
-        ctx.fillStyle = "rgba(56, 189, 248, 0.55)";
+        ctx.fillStyle = "rgba(122, 162, 247, 0.52)";
       } else {
-        ctx.fillStyle = "rgba(228, 228, 231, 0.36)";
+        ctx.fillStyle = "rgba(154, 165, 206, 0.34)";
       }
       ctx.fillRect(4 + indent * 0.8, 4 + i * lineHeight, len, 1.5);
     }
-  }, [content]);
+  }
 
   useEffect(() => {
     let rafId = 0;
+    let detach: (() => void) | undefined;
     const syncSlider = () => {
       const scroller = viewRef.current?.scrollDOM;
       const track = trackRef.current;
@@ -1280,7 +1565,7 @@ function EditorMinimap({
         const h = Math.max(24, Math.min(th, (ch / sh) * th));
         const maxTop = Math.max(0, th - h);
         const top = sh > ch ? (st / (sh - ch)) * maxTop : 0;
-        setSlider({ top, height: h });
+        setSlider(prev => prev.top === top && prev.height === h ? prev : { top, height: h });
       }
     };
     const attach = () => {
@@ -1292,15 +1577,15 @@ function EditorMinimap({
       syncSlider();
       scroller.addEventListener("scroll", syncSlider, { passive: true });
       window.addEventListener("resize", syncSlider);
-      return () => {
+      detach = () => {
         scroller.removeEventListener("scroll", syncSlider);
         window.removeEventListener("resize", syncSlider);
       };
     };
-    const cleanup = attach();
+    attach();
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      if (typeof cleanup === "function") cleanup();
+      detach?.();
     };
   }, [viewRef, content]);
 
@@ -1330,10 +1615,10 @@ function EditorMinimap({
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
       }}
-      className="hidden sm:block w-20 shrink-0 h-full border-l relative overflow-hidden cursor-pointer select-none hover:bg-[var(--hover)] transition-colors"
+      className="hidden sm:block w-20 shrink-0 h-full border-l relative overflow-hidden cursor-pointer select-none hover:bg-[var(--bg-hover)] transition-colors"
       style={{
-        borderColor: "var(--line)",
-        background: "var(--surface-sidebar)",
+        borderColor: "var(--border-subtle)",
+        background: "color-mix(in srgb, var(--glass-sidebar) 35%, transparent)",
       }}
       title="Code Minimap (click or drag to scroll)"
     >
@@ -1343,8 +1628,8 @@ function EditorMinimap({
         style={{
           top: slider.top,
           height: slider.height,
-          background: "rgba(255, 255, 255, 0.08)",
-          borderColor: "rgba(255, 255, 255, 0.14)",
+          background: "rgba(122, 162, 247, 0.10)",
+          borderColor: "rgba(122, 162, 247, 0.22)",
         }}
       />
     </div>

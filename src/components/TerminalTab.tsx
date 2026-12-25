@@ -7,6 +7,8 @@ import { useAiStore } from "../store/useAiStore";
 import { useIdeStore } from "../store/useIdeStore";
 import {
   isTauriRuntime,
+  killPty,
+  killPtyByTab,
   listenPtyError,
   listenPtyOutput,
   resizePty,
@@ -18,6 +20,7 @@ import type { PtyErrorEvent } from "../types/workspace";
 interface TerminalTabProps {
   tabId: string;
   cwd: string;
+  shell?: string;
   active: boolean;
   isLightTheme: boolean;
   accentColor: string;
@@ -29,6 +32,7 @@ interface TerminalTabProps {
 export function TerminalTab({
   tabId,
   cwd,
+  shell,
   active,
   isLightTheme,
   accentColor,
@@ -40,6 +44,9 @@ export function TerminalTab({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const ptyIdRef = useRef<string | null>(null);
+  const [readyId, setReadyId] = useState<string | null>(null);
+  const onPtySpawnedRef = useRef(onPtySpawned);
+  onPtySpawnedRef.current = onPtySpawned;
   const [terminalError, setTerminalError] = useState<PtyErrorEvent | null>(null);
 
   useEffect(() => {
@@ -48,15 +55,15 @@ export function TerminalTab({
 
     const term = new Terminal({
       cursorBlink: true,
-      allowTransparency: false,
+      allowTransparency: true,
       scrollback: 1500,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       fontSize: 13,
       theme: {
-        background: isLightTheme ? "#fafafa" : "#0d1017",
-        foreground: isLightTheme ? "#0f172a" : "#f1f5f9",
+        background: isLightTheme ? "rgba(255, 255, 255, 0.4)" : "rgba(9, 11, 18, 0.3)",
+        foreground: isLightTheme ? "#1e293b" : "#e6ebf5",
         cursor: accentColor,
-        selectionBackground: "rgba(56, 189, 248, 0.25)",
+        selectionBackground: "rgba(122, 162, 247, 0.28)",
       },
     });
     const fitAddon = new FitAddon();
@@ -76,11 +83,13 @@ export function TerminalTab({
 
     let unlistenOut: (() => void) | null = null;
     let unlistenErr: (() => void) | null = null;
+    let spawnedId: string | null = null;
+    let spawnRequested = false;
     let disposed = false;
 
     const init = async () => {
-      unlistenOut = await listenPtyOutput(({ id, data }) => {
-        if (id === ptyIdRef.current) {
+      const outFn = await listenPtyOutput(({ id, data }) => {
+        if (id === spawnedId) {
           term.write(data);
           // Detect localhost / 127.0.0.1 / 0.0.0.0 dev server URLs (with or without http://)
           const clean = data.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
@@ -101,21 +110,39 @@ export function TerminalTab({
           }
         }
       });
+      if (disposed) {
+        outFn();
+        return;
+      }
+      unlistenOut = outFn;
 
-      unlistenErr = await listenPtyError((payload) => {
-        if (payload.id === ptyIdRef.current) {
+      const errFn = await listenPtyError((payload) => {
+        if (payload.id === spawnedId) {
           setTerminalError(payload);
         }
       });
+      if (disposed) {
+        errFn();
+        unlistenOut?.();
+        unlistenOut = null;
+        return;
+      }
+      unlistenErr = errFn;
 
-      const id = await spawnPty(cwd, undefined, term.cols || 100, term.rows || 24);
-      if (disposed) return;
+      spawnRequested = true;
+      const id = await spawnPty(cwd, shell, term.cols || 100, term.rows || 24, tabId);
+      if (disposed) {
+        void killPty(id).catch(() => {});
+        return;
+      }
+      spawnedId = id;
       ptyIdRef.current = id;
-      onPtySpawned(tabId, id);
+      setReadyId(id);
+      onPtySpawnedRef.current(tabId, id);
 
       term.onData((data) => {
-        if (ptyIdRef.current) {
-          void writePty(ptyIdRef.current, data);
+        if (spawnedId) {
+          void writePty(spawnedId, data);
         }
       });
     };
@@ -124,8 +151,8 @@ export function TerminalTab({
 
     const observer = new ResizeObserver(() => {
       fitAddon.fit();
-      if (ptyIdRef.current) {
-        void resizePty(ptyIdRef.current, term.cols, term.rows);
+      if (spawnedId) {
+        void resizePty(spawnedId, term.cols, term.rows);
       }
     });
     observer.observe(el);
@@ -135,17 +162,26 @@ export function TerminalTab({
       observer.disconnect();
       if (unlistenOut) unlistenOut();
       if (unlistenErr) unlistenErr();
+      if (spawnedId) {
+        const idToKill = spawnedId;
+        spawnedId = null;
+        ptyIdRef.current = null;
+        void killPty(idToKill).catch(() => {});
+      } else if (spawnRequested) {
+        ptyIdRef.current = null;
+        void killPtyByTab(tabId).catch(() => {});
+      }
       term.dispose();
     };
-  }, [cwd]);
+  }, [cwd, shell, tabId]);
 
   useEffect(() => {
     if (termRef.current) {
       termRef.current.options.theme = {
-        background: isLightTheme ? "#fafafa" : "#0d1017",
-        foreground: isLightTheme ? "#0f172a" : "#f1f5f9",
+        background: isLightTheme ? "rgba(255, 255, 255, 0.4)" : "rgba(9, 11, 18, 0.3)",
+        foreground: isLightTheme ? "#1e293b" : "#e6ebf5",
         cursor: accentColor,
-        selectionBackground: "rgba(56, 189, 248, 0.25)",
+        selectionBackground: "rgba(122, 162, 247, 0.28)",
       };
     }
   }, [isLightTheme, accentColor]);
@@ -160,11 +196,11 @@ export function TerminalTab({
   }, [active]);
 
   useEffect(() => {
-    if (active && queuedCommand && ptyIdRef.current) {
-      void writePty(ptyIdRef.current, queuedCommand);
+    if (active && queuedCommand && readyId && readyId === ptyIdRef.current) {
+      void writePty(readyId, queuedCommand);
       onConsumeQueuedCommand?.();
     }
-  }, [active, queuedCommand, onConsumeQueuedCommand]);
+  }, [active, queuedCommand, onConsumeQueuedCommand, readyId]);
 
   return (
     <div
@@ -175,11 +211,7 @@ export function TerminalTab({
 
       {terminalError && (
         <div
-          className="absolute bottom-2 right-3 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-[12px] max-w-md"
-          style={{
-            background: "var(--surface-card)",
-            borderColor: "var(--line)",
-          }}
+          className="glass-overlay absolute bottom-2 right-3 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-[12px] max-w-md"
         >
           <AlertTriangle
             className="w-3.5 h-3.5 shrink-0"

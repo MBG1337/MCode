@@ -1,3 +1,5 @@
+import { commandRegistry } from "../core/commands";
+import { useLayoutStore } from "../core/layoutStore";
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Archive, ClockCounterClockwise, Plus, PushPin, SlidersHorizontal } from "@phosphor-icons/react";
@@ -8,10 +10,9 @@ import { useIdeStore } from "../store/useIdeStore";
 import { AgentChatPane } from "./AgentChatPane";
 
 export function RightAiPanel() {
-  const width = useIdeStore((s) => s.rightAiWidth);
   const activeProjectId = useIdeStore((s) => s.activeProjectId);
   const branch = useIdeStore((s) => s.gitOverview.branch);
-  const setAppearanceOpen = useIdeStore((s) => s.setAppearanceOpen);
+
 
   const threads = useAiStore((s) => s.threads);
   const activeThreadId = useAiStore((s) => s.activeThreadId);
@@ -43,12 +44,11 @@ export function RightAiPanel() {
   return (
     <aside
       data-tour="ai"
-      style={{ width }}
-      className="shrink-0 h-full mcode-region-sidebar flex flex-col overflow-hidden"
+      className="agent-panel w-full min-w-0 h-full mcode-region-sidebar flex flex-col overflow-hidden"
     >
-      <div className="h-11 px-3 border-b flex items-center justify-between gap-2 shrink-0" style={{ borderColor: "var(--line)" }}>
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[12.5px] font-semibold shrink-0" style={{ color: "var(--text-primary)" }}>
+      <div className="agent-head" style={{ borderColor: "var(--line)" }}>
+        <div className="agent-identity">
+          <span className="truncate text-[14px] font-semibold" style={{ color: "var(--text-primary)" }}>
             {headerBrand}
           </span>
           {streamingRequestId && (
@@ -58,7 +58,7 @@ export function RightAiPanel() {
             </span>
           )}
           <span
-            className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded"
+            className="agent-permissions flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded"
             style={{
               background: aiEditPermission === "always-allow" ? "rgba(229, 72, 77, 0.14)" : "rgba(76, 195, 138, 0.14)",
               color: aiEditPermission === "always-allow" ? "var(--sem-negative)" : "var(--sem-positive)",
@@ -66,11 +66,12 @@ export function RightAiPanel() {
           >
             {aiEditPermission === "always-allow" ? "Auto-allow" : "Ask to edit"}
           </span>
-          <span className="text-[11px] shrink-0" style={{ color: "var(--text-muted)", opacity: 0.6 }}>/</span>
+        </div>
+        <div className="agent-thread flex items-center min-w-0 gap-1">
           <button
             type="button"
             onClick={() => setHistoryOpen((v) => !v)}
-            className="text-[12px] truncate hover:text-[var(--text-primary)] cursor-pointer text-left min-w-0"
+            className="text-[12px] truncate hover:text-[var(--text-primary)] cursor-pointer text-left min-w-0 flex-1"
             style={{ color: "var(--text-muted)" }}
             title="Switch thread"
           >
@@ -89,7 +90,7 @@ export function RightAiPanel() {
           </motion.button>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="agent-actions flex items-center gap-1 shrink-0">
           {activeThread && (
             <button
               type="button"
@@ -103,8 +104,8 @@ export function RightAiPanel() {
           )}
           <button
             type="button"
-            onClick={() => setAppearanceOpen(true)}
-            title="AI & Editor Settings"
+            onClick={() => { useLayoutStore.getState().setSettingsCategory("ai"); commandRegistry.execute("workbench.action.openSettings"); }}
+            title="AI & Agents settings"
             className="pressable w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >

@@ -39,7 +39,7 @@ It is made for web developers who want an editor, terminal, Git, and live websit
 | What it does | Details |
 | :--- | :--- |
 | **Code Editor** | CodeMirror 6 with **TextMate (`.tmLanguage.json`) Oniguruma WASM** highlighting, Astro frontmatter support, breakpoints gutter, and TypeScript / ESLint / Rust checks |
-| **Plugin Store (Open VSX)** | Install VS Code themes, File Icon Themes, TextMate grammars, snippets, formatters, TreeViews, Webviews, and JS plugins with live `%` progress and proprietary-API filtering |
+| **Plugin Store (Open VSX)** | RSCode-style Bun `--smol` / Node extension host over named-pipe binary IPC (13-byte framing, lazy activation, zero-JS declarative startup), multi-store support, Enable/Disable toggle, File Icon Themes, TextMate grammars, TreeViews, Webviews, and proprietary-API filtering |
 | **Debug & Remote** | `vscode.debug` + DAP session runner with breakpoints & call stack, plus built-in **WSL / SSH** remote browsing |
 | **Live Collab** | Built-in WebSocket relay server with automatic UPnP / Cloudflared port-forwarding, 6-character room codes, live file sync, and peer chat |
 | **Workspace Trust** | Trust Folder / Restricted Mode guard for scripts, tasks, and extensions |
@@ -53,8 +53,8 @@ It is made for web developers who want an editor, terminal, Git, and live websit
 
 Download the latest Windows installer from **[GitHub Releases](https://github.com/MBG1337/MCode/releases/latest)**:
 
-- **`MCode_1.1.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
-- **`MCode_1.1.0_x64_en-US.msi`** — Windows MSI installer
+- **`MCode_1.3.0_x64-setup.exe`** — Normal Windows installer (installs in your user folder, no admin password needed)
+- **`MCode_1.3.0_x64_en-US.msi`** — Windows MSI installer
 
 **Needs:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2.
 

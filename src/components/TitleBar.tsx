@@ -446,16 +446,14 @@ export function TitleBar({
                 <AnimatePresence>
                   {isOpen && (
                     <motion.div
-                      initial={{ opacity: 0, y: -6, scale: 0.97, filter: "blur(6px)" }}
-                      animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                      exit={{ opacity: 0, y: -4, scale: 0.98, filter: "blur(4px)" }}
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.98 }}
                       transition={spring.smooth}
                       className="absolute left-0 top-8 w-60 rounded-xl border p-1.5 z-50"
                       style={{
                         transformOrigin: "top left",
                         background: "var(--region-float)",
-                        backdropFilter: "blur(28px) saturate(180%)",
-                        WebkitBackdropFilter: "blur(28px) saturate(180%)",
                         borderColor: "var(--line-strong)",
                         boxShadow: "var(--shadow-float)",
                       }}
@@ -580,16 +578,14 @@ export function TitleBar({
           <AnimatePresence>
             {taskMenuOpen && (
               <motion.div
-                initial={{ opacity: 0, y: -6, scale: 0.97, filter: "blur(6px)" }}
-                animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                exit={{ opacity: 0, y: -4, scale: 0.98, filter: "blur(4px)" }}
+                initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.98 }}
                 transition={spring.smooth}
                 className="absolute right-0 top-8 w-72 rounded-xl border p-2 z-50 space-y-2"
                 style={{
                   transformOrigin: "top right",
                   background: "var(--region-float)",
-                  backdropFilter: "blur(28px) saturate(180%)",
-                  WebkitBackdropFilter: "blur(28px) saturate(180%)",
                   borderColor: "var(--line-strong)",
                   boxShadow: "var(--shadow-float)",
                 }}

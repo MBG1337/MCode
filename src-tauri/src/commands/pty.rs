@@ -9,14 +9,70 @@ use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 struct PtySession {
+    tab_key: Option<String>,
+    pid: Option<u32>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
 }
 
+fn kill_process_tree(pid: Option<u32>) {
+    let Some(pid) = pid else {
+        return;
+    };
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &format!("-{pid}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+fn terminate_session(session: PtySession) {
+    kill_process_tree(session.pid);
+    if let Ok(mut child) = session.child.lock() {
+        let _ = child.kill();
+        let _ = child.try_wait();
+    }
+    drop(session);
+}
+
 #[derive(Default)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtySession>>>,
+}
+
+impl PtyManager {
+    pub fn kill_all(&self) {
+        let drained: Vec<PtySession> = match self.sessions.lock() {
+            Ok(mut map) => map.drain().map(|(_, s)| s).collect(),
+            Err(poisoned) => poisoned.into_inner().drain().map(|(_, s)| s).collect(),
+        };
+        for session in drained {
+            terminate_session(session);
+        }
+    }
+}
+
+impl Drop for PtyManager {
+    fn drop(&mut self) {
+        self.kill_all();
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -88,7 +144,26 @@ pub fn spawn_pty(
     shell: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
+    tab_id: Option<String>,
 ) -> Result<String, String> {
+    let tab_key = tab_id.filter(|t| !t.trim().is_empty());
+
+    // Ensure duplicate sessions for the same tab are cleaned up before spawning a new one
+    if let Some(ref tk) = tab_key {
+        let stale: Vec<PtySession> = {
+            let mut map = state.sessions.lock().map_err(|e| e.to_string())?;
+            let keys: Vec<String> = map
+                .iter()
+                .filter(|(_, s)| s.tab_key.as_deref() == Some(tk.as_str()))
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+        };
+        for old in stale {
+            terminate_session(old);
+        }
+    }
+
     let pty_system = native_pty_system();
     let pair = pty_system
         .openpty(PtySize {
@@ -129,22 +204,33 @@ pub fn spawn_pty(
         }
     }
 
-    let child = pair
+    let mut child = pair
         .slave
         .spawn_command(cmd)
         .map_err(|e| format!("Failed spawning shell: {e}"))?;
+    let pid = child.process_id();
 
-    let reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("Failed cloning PTY reader: {e}"))?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|e| format!("Failed taking PTY writer: {e}"))?;
+    let reader = match pair.master.try_clone_reader() {
+        Ok(r) => r,
+        Err(e) => {
+            kill_process_tree(pid);
+            let _ = child.kill();
+            return Err(format!("Failed cloning PTY reader: {e}"));
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(w) => w,
+        Err(e) => {
+            kill_process_tree(pid);
+            let _ = child.kill();
+            return Err(format!("Failed taking PTY writer: {e}"));
+        }
+    };
 
     let id = Uuid::new_v4().to_string();
     let session = PtySession {
+        tab_key,
+        pid,
         writer: Arc::new(Mutex::new(writer)),
         master: Arc::new(Mutex::new(pair.master)),
         child: Arc::new(Mutex::new(child)),
@@ -262,11 +348,38 @@ pub fn resize_pty(
 
 #[tauri::command]
 pub fn kill_pty(state: State<'_, PtyManager>, id: String) -> Result<(), String> {
-    let mut sessions = state.sessions.lock().map_err(|e| e.to_string())?;
-    if let Some(session) = sessions.remove(&id) {
-        if let Ok(mut child) = session.child.lock() {
-            let _ = child.kill();
-        }
+    let removed = {
+        let mut sessions = state.sessions.lock().map_err(|e| e.to_string())?;
+        sessions.remove(&id)
+    };
+    if let Some(session) = removed {
+        terminate_session(session);
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn kill_pty_by_tab(state: State<'_, PtyManager>, tab_id: String) -> Result<(), String> {
+    if tab_id.trim().is_empty() {
+        return Ok(());
+    }
+    let removed: Vec<PtySession> = {
+        let mut sessions = state.sessions.lock().map_err(|e| e.to_string())?;
+        let keys: Vec<String> = sessions
+            .iter()
+            .filter(|(_, s)| s.tab_key.as_deref() == Some(tab_id.as_str()))
+            .map(|(k, _)| k.clone())
+            .collect();
+        keys.into_iter().filter_map(|k| sessions.remove(&k)).collect()
+    };
+    for session in removed {
+        terminate_session(session);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn kill_all_ptys(state: State<'_, PtyManager>) -> Result<(), String> {
+    state.kill_all();
     Ok(())
 }

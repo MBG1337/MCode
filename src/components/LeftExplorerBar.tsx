@@ -50,7 +50,8 @@ import {
   renameFsEntry,
   revealInExplorer,
 } from "../types/tauri";
-import { resolveIconDataUrl, type LoadedIconTheme } from "../vscode/cmPluginBridge";
+import { expandExtTreeNode, resolveIconDataUrl, type ExtTreeItemNode, type LoadedIconTheme } from "../vscode/cmPluginBridge";
+import { activateExtensionEvent, sendNodeExtensionHost } from "../types/tauri";
 import type { FileNode, HistorySnapshotMeta } from "../types/workspace";
 
 const SearchPanel = lazy(() =>
@@ -118,6 +119,13 @@ export function LeftExplorerBar() {
   const extInstallingId = useIdeStore((s) => s.extInstallingId);
   const extInstallProgress = useIdeStore((s) => s.extInstallProgress);
   const extError = useIdeStore((s) => s.extError);
+  const extHostStatus = useIdeStore((s) => s.extHostStatus);
+  const extStores = useIdeStore((s) => s.extStores);
+  const activeExtStoreId = useIdeStore((s) => s.activeExtStoreId);
+  const restartExtHost = useIdeStore((s) => s.restartExtHost);
+  const toggleExtensionEnabled = useIdeStore((s) => s.toggleExtensionEnabled);
+  const setActiveExtStoreId = useIdeStore((s) => s.setActiveExtStoreId);
+  const saveExtStores = useIdeStore((s) => s.saveExtStores);
 
   const selectProject = useIdeStore((s) => s.selectProject);
   const openFile = useIdeStore((s) => s.openFile);
@@ -1244,32 +1252,41 @@ export function LeftExplorerBar() {
               installingId={extInstallingId}
               installProgress={extInstallProgress}
               error={extError}
+              hostStatus={extHostStatus}
+              stores={extStores}
+              activeStoreId={activeExtStoreId}
+              onRestartHost={() => void restartExtHost()}
+              onToggleEnabled={(id, enabled) => void toggleExtensionEnabled(id, enabled)}
+              onSelectStore={setActiveExtStoreId}
+              onAddStore={(name, apiUrl) =>
+                void saveExtStores([
+                  ...extStores,
+                  { id: `custom-${Date.now()}`, name, apiUrl, enabled: true, kind: "openvsx" },
+                ])
+              }
               onSearch={(q, cat) => void searchExtensions(q, cat)}
               onInstallUrl={(item) => void installExtFromUrl(item)}
               onInstallLocalVsix={() => void installExtLocal()}
               onUninstall={(id) => void uninstallExt(id)}
               onSelectTheme={setActivePluginThemeId}
               onSelectIconTheme={setActiveIconThemeId}
+              onReloadPlugins={() => void useIdeStore.getState().reloadPlugins()}
             />
             {Object.values(extTreeViews).length > 0 && (
-              <div className="border-t max-h-52 overflow-y-auto p-2 space-y-2 shrink-0" style={{ borderColor: "var(--line)" }}>
+              <div className="border-t max-h-56 overflow-y-auto p-2 space-y-2 shrink-0" style={{ borderColor: "var(--line)" }}>
                 {Object.values(extTreeViews).map((tv) => (
                   <div key={tv.viewId} className="space-y-1">
                     <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em]" style={{ color: "var(--text-muted)" }}>
                       {tv.viewId}
                     </div>
                     {tv.items.map((item, idx) => (
-                      <div
-                        key={`${tv.viewId}-${idx}`}
-                        title={item.tooltip || item.label}
-                        className="h-6 px-2 rounded flex items-center justify-between text-[11.5px] truncate hover:bg-[var(--hover)]"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        <span className="truncate">{item.label}</span>
-                        {item.description && (
-                          <span className="text-[10.5px] opacity-65 shrink-0">{item.description}</span>
-                        )}
-                      </div>
+                      <ExtTreeNodeRow
+                        key={`${tv.viewId}-${item.nodeId ?? idx}`}
+                        viewId={tv.viewId}
+                        item={item}
+                        depth={0}
+                        projectPath={activeProject?.path ?? ""}
+                      />
                     ))}
                   </div>
                 ))}
@@ -1279,6 +1296,68 @@ export function LeftExplorerBar() {
         </Suspense>
       )}
     </aside>
+  );
+}
+
+function ExtTreeNodeRow({
+  viewId,
+  item,
+  depth,
+  projectPath,
+}: {
+  viewId: string;
+  item: ExtTreeItemNode;
+  depth: number;
+  projectPath: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const canExpand = (item.collapsibleState ?? 0) > 0 && Boolean(item.nodeId);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          if (item.command) {
+            void activateExtensionEvent(`onCommand:${item.command}`, projectPath)
+              .then(() =>
+                sendNodeExtensionHost({
+                  type: "execute-command",
+                  id: item.command,
+                  args: item.commandArgs ?? [],
+                })
+              )
+              .catch(() => {});
+          } else if (canExpand && item.nodeId) {
+            const next = !expanded;
+            setExpanded(next);
+            if (next && !item.children) {
+              expandExtTreeNode(viewId, item.nodeId);
+            }
+          }
+        }}
+        title={item.tooltip || item.label}
+        style={{ paddingLeft: `${8 + depth * 12}px`, color: "var(--text-secondary)" }}
+        className="w-full h-6 pr-2 rounded flex items-center justify-between gap-1 text-[11.5px] truncate hover:bg-[var(--hover)] cursor-pointer text-left"
+      >
+        <span className="flex items-center gap-1 min-w-0 truncate">
+          {canExpand && <span className="text-[9px] opacity-70">{expanded ? "▾" : "▸"}</span>}
+          <span className="truncate">{item.label}</span>
+        </span>
+        {item.description && (
+          <span className="text-[10.5px] opacity-65 shrink-0">{item.description}</span>
+        )}
+      </button>
+      {expanded &&
+        item.children?.map((child, idx) => (
+          <ExtTreeNodeRow
+            key={`${viewId}-${child.nodeId ?? idx}`}
+            viewId={viewId}
+            item={child}
+            depth={depth + 1}
+            projectPath={projectPath}
+          />
+        ))}
+    </div>
   );
 }
 

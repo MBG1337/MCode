@@ -3,6 +3,7 @@ import type { LeftSidebarTab } from "../components/ActivityBar";
 import type { TerminalSessionTab } from "../components/BottomDrawer";
 import type { SpecialCenterTab } from "../components/CenterWorkbench";
 import {
+  activateExtensionEvent,
   checkForUpdates,
   createFsEntry,
   createGitWorktree,
@@ -10,6 +11,8 @@ import {
   downloadAndInstallUpdate,
   ensureLspForFile,
   getCommitDetails,
+  getExtensionHostStatus,
+  getExtensionStores,
   getGitHistory,
   getGitOverview,
   githubGetProfile,
@@ -18,6 +21,7 @@ import {
   installLocalVsix,
   installVsixUrl,
   killPty,
+  killPtyByTab,
   listenExtInstallProgress,
   listDirChildren,
   listDirTree,
@@ -27,14 +31,16 @@ import {
   pickVsixDialog,
   readTextFile,
   registerWorkspaceRoot,
+  restartExtensionHost,
   runEslint,
+  saveExtensionStores,
+  setExtensionEnabled,
   saveHistorySnapshot,
   searchOpenVsx,
   searchWorkspaceText,
   sendNodeExtensionHost,
   setEcoMode as setBackendEcoMode,
   startCollabHost,
-  startNodeExtensionHost,
   stopCollabHost,
   streamWorkspaceFiles,
   uninstallExtension,
@@ -53,6 +59,8 @@ import type {
   DiscordRpcConfig,
   DiscordRpcStatus,
   EnvironmentInfo,
+  ExtensionHostStatus,
+  ExtensionStoreConfig,
   FileNode,
   GeneralSettings,
   GitCommitDetail,
@@ -71,9 +79,15 @@ import type {
   WorkspaceTask,
 } from "../types/workspace";
 import {
+  hasActiveCodeExtensions,
   loadInstalledPluginsIntoRegistry,
+  setHostHasActiveExtensions,
   syncFileBreakpoints,
   type DebugEventPayload,
+  type ExtOutputEvent,
+  type ExtProgressEvent,
+  type ExtStatusBarItem,
+  type ExtTreeItemNode,
   type ExtTreeViewData,
   type ExtWebviewPanelData,
   type PluginRegistrySnapshot,
@@ -279,6 +293,12 @@ interface IdeState {
   activeIconThemeId: string | null;
   extTreeViews: Record<string, ExtTreeViewData>;
   extWebviews: ExtWebviewPanelData[];
+  extHostStatus: ExtensionHostStatus | null;
+  extStores: ExtensionStoreConfig[];
+  activeExtStoreId: string;
+  extStatusBarItems: Record<string, ExtStatusBarItem>;
+  extOutputChannels: Record<string, string>;
+  extProgress: Record<string, { title: string; message?: string }>;
   breakpointsByFile: Record<string, number[]>;
   debugSession: { sessionId: string; name: string; type: string; pausedThreadId?: number } | null;
   debugOutput: string[];
@@ -398,8 +418,19 @@ interface IdeState {
   setActivePluginThemeId: (id: string | null) => void;
   setActiveIconThemeId: (id: string | null) => void;
   setExtTreeView: (data: ExtTreeViewData) => void;
+  mergeExtTreeChildren: (viewId: string, parentNodeId: string, items: ExtTreeItemNode[]) => void;
   upsertExtWebview: (panel: ExtWebviewPanelData) => void;
   closeExtWebview: (panelId: string) => void;
+  setExtHostStatus: (status: ExtensionHostStatus | null) => void;
+  refreshExtHostStatus: () => Promise<void>;
+  restartExtHost: () => Promise<void>;
+  toggleExtensionEnabled: (id: string, enabled: boolean) => Promise<void>;
+  loadExtStores: () => Promise<void>;
+  saveExtStores: (stores: ExtensionStoreConfig[]) => Promise<void>;
+  setActiveExtStoreId: (id: string) => void;
+  setExtStatusBarItem: (item: ExtStatusBarItem) => void;
+  appendExtOutput: (ev: ExtOutputEvent) => void;
+  updateExtProgress: (ev: ExtProgressEvent) => void;
   toggleBreakpoint: (filePath: string, line: number) => void;
   handleDebugEvent: (ev: DebugEventPayload) => void;
   clearDebugOutput: () => void;
@@ -609,6 +640,12 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   })(),
   extTreeViews: {},
   extWebviews: [],
+  extHostStatus: null,
+  extStores: [],
+  activeExtStoreId: "all",
+  extStatusBarItems: {},
+  extOutputChannels: {},
+  extProgress: {},
   breakpointsByFile: {},
   debugSession: null,
   debugOutput: [],
@@ -681,7 +718,6 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }
     const nextApp: AppearanceConfig = {
       ...get().appearance,
-      liquidGlass: !enabled,
       animationLevel: enabled ? "off" : "full",
     };
     get().setAppearance(nextApp);
@@ -822,23 +858,16 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     await get().refreshWorkspace(folder).catch(() => {
       // Refresh failure must not leave a blank screen
     });
-    // Start the Node.js extension host in the background so VS Code extensions can load.
-    // Errors here are non-fatal: the folder still opens and the editor still works.
+    // RSCode-style lazy event-driven activation:
+    // Never spawns the JS runtime if only declarative themes/icons/grammars/snippets are installed.
     void (async () => {
       try {
-        await startNodeExtensionHost(folder);
-        // Small delay to let the host process initialize
-        await new Promise((r) => setTimeout(r, 300));
-        const installed = await listInstalledExtensions().catch(() => [] as any[]);
-        for (const ext of installed) {
-          try {
-            await sendNodeExtensionHost({ type: "activate", extDir: ext.dir });
-          } catch {
-            // Individual extension activation failure is non-fatal
-          }
-        }
+        await activateExtensionEvent("onStartupFinished", folder);
+        await activateExtensionEvent("workspaceContains", folder);
+        const st = await getExtensionHostStatus();
+        if (st) set({ extHostStatus: st });
       } catch {
-        // Extension host failed to start non-fatally; folder still opens
+        // Extension host activation failure is non-fatal
       }
     })();
   },
@@ -918,26 +947,28 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       (t) => !t.isDirty && !is3dModelFile(t.name) && !isImageFile(t.name)
     );
     if (cleanTabs.length > 0) {
-      const updates = await Promise.all(
-        cleanTabs.map(async (tab) => {
+      // Bound concurrent IPC buffers when a watcher event touches a large workspace.
+      const changed = new Map<typeof cleanTabs[number], { content: string; bytes: number }>();
+      const pending = cleanTabs.values();
+      const readNext = async () => {
+        for (const tab of pending) {
           try {
             const res = await readTextFile(tab.path);
-            if (res.content !== tab.savedContent) {
-              return { path: tab.path, content: res.content, bytes: res.bytes };
-            }
+            if (res.content !== tab.savedContent) changed.set(tab, res);
           } catch {
             // File may have been deleted or moved
           }
-          return null;
-        })
-      );
-      const changed = updates.filter((u): u is { path: string; content: string; bytes: number } => u !== null);
-      if (changed.length > 0) {
+        }
+      };
+      await Promise.all([readNext(), readNext()]);
+      if (changed.size > 0) {
         set((state) => {
           const nextDrafts = { ...state.drafts };
           let nextStats = state.activeFileStats;
           const nextTabs = state.openTabs.map((t) => {
-            const hit = changed.find((c) => c.path === t.path);
+            // A dirty, saved, or reopened tab has a new identity. Never
+            // overwrite it with the result of an earlier read.
+            const hit = changed.get(t);
             if (!hit) return t;
             nextDrafts[t.path] = hit.content;
             if (state.activeCenterTarget === t.path) {
@@ -1078,13 +1109,24 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     const activeProj = get().projects.find((p) => p.id === get().activeProjectId);
     if (activeProj && !get().ecoMode) {
       const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-      const lang = ext === "rs" ? "rust" : ext === "ts" || ext === "tsx" ? "typescript" : ext;
-      void sendNodeExtensionHost({
-        type: "doc-open",
-        path: res.path,
-        content: res.content,
-        languageId: lang,
-      }).catch(() => {});
+      const lang =
+        ext === "rs" ? "rust"
+        : ext === "ts" || ext === "tsx" ? "typescript"
+        : ext === "js" || ext === "jsx" || ext === "mjs" ? "javascript"
+        : ext === "py" ? "python"
+        : ext;
+      void activateExtensionEvent(`onLanguage:${lang}`, activeProj.path)
+        .then((activated) => {
+          if (activated.length > 0 || get().extHostStatus?.state === "ready") {
+            return sendNodeExtensionHost({
+              type: "doc-open",
+              path: res.path,
+              content: res.content,
+              languageId: lang,
+            });
+          }
+        })
+        .catch(() => {});
       void ensureLspForFile(activeProj.path, res.path)
         .then((status) => {
           set({ lspStatus: status });
@@ -1115,34 +1157,13 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       collabClient.sendFileSync(rel, content);
     }
 
-    if (collabClient.isConnected()) {
-      const root = get().projects.find((p) => p.id === get().activeProjectId)?.path ?? "";
-      const normPath = path.replace(/\\/g, "/");
-      const normRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
-      const rel = normRoot && normPath.startsWith(normRoot + "/") ? normPath.slice(normRoot.length + 1) : normPath;
-      collabClient.sendFileSync(rel, content);
-    }
-
-    // Debounce expensive word count & byte metrics by 200ms
+    // Debounce file stats; true incremental deltas are sent straight from CodeMirror (zero full-text IPC).
     if (statsDebounceTimer !== null) window.clearTimeout(statsDebounceTimer);
     statsDebounceTimer = window.setTimeout(() => {
       if (get().activeCenterTarget !== path) return;
-      const words = content.trim() ? content.trim().split(/\s+/).length : 0;
-      const lines = content.split("\n").length;
-      const bytes = new Blob([content]).size;
-      set({ activeFileStats: { lines, words, bytes } });
+      set({ activeFileStats: computeFastStats(content) });
       if (get().autoSave) {
         void get().saveFile(path);
-      }
-      if (!get().ecoMode) {
-        const ext = path.split(".").pop()?.toLowerCase() ?? "";
-        const lang = ext === "rs" ? "rust" : ext === "ts" || ext === "tsx" ? "typescript" : ext;
-        void sendNodeExtensionHost({
-          type: "doc-change",
-          path,
-          content,
-          languageId: lang,
-        }).catch(() => {});
       }
     }, 200);
   },
@@ -1179,7 +1200,10 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     await get().openFile(fullPath, relName.split(/[\\/]/).pop() ?? relName);
   },
 
-  closeFileTab: (path) =>
+  closeFileTab: (path) => {
+    if (hasActiveCodeExtensions()) {
+      void sendNodeExtensionHost({ type: "doc-close", path }).catch(() => {});
+    }
     set((state) => {
       const nextTabs = state.openTabs.filter((t) => t.path !== path);
       const nextDrafts = { ...state.drafts };
@@ -1191,7 +1215,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
           (state.diffTabOpen ? "special:diff" : state.previewTabOpen ? "special:preview" : null);
       }
       return { openTabs: nextTabs, drafts: nextDrafts, activeCenterTarget: nextTarget };
-    }),
+    });
+  },
 
   setActiveCenterTarget: (target) => {
     set((state) => {
@@ -1306,7 +1331,12 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   toggleSplitPreview: () => set((state) => ({ splitPreview: !state.splitPreview })),
   clearSelectedCommit: () => set({ selectedCommit: null }),
-  setCursorPos: (pos) => set({ cursorPos: pos }),
+  setCursorPos: (pos) => {
+    const prev = get().cursorPos;
+    if (prev.line !== pos.line || prev.col !== pos.col || prev.selected !== pos.selected) {
+      set({ cursorPos: pos });
+    }
+  },
   toggleWordWrap: () => set((state) => ({ wordWrap: !state.wordWrap })),
   toggleTabSize: () => set((state) => ({ tabSize: state.tabSize === 2 ? 4 : 2 })),
   setDetectedPreviewUrl: (url) =>
@@ -1486,7 +1516,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   closeTerminal: (id) => {
     const target = get().terminalTabs.find((t) => t.id === id);
-    if (target?.ptyId) void killPty(target.ptyId);
+    if (target?.ptyId) void killPty(target.ptyId).catch(() => {});
+    void killPtyByTab(id).catch(() => {});
     set((state) => {
       const next = state.terminalTabs.filter((t) => t.id !== id);
       const nextActive =
@@ -1619,6 +1650,94 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     set((state) => ({
       extTreeViews: { ...state.extTreeViews, [data.viewId]: data },
     })),
+
+  mergeExtTreeChildren: (viewId, parentNodeId, items) =>
+    set((state) => {
+      const view = state.extTreeViews[viewId];
+      if (!view) return {};
+      const attach = (nodes: ExtTreeItemNode[]): ExtTreeItemNode[] =>
+        nodes.map((n) =>
+          n.nodeId === parentNodeId
+            ? { ...n, children: items }
+            : n.children
+            ? { ...n, children: attach(n.children) }
+            : n
+        );
+      return {
+        extTreeViews: {
+          ...state.extTreeViews,
+          [viewId]: { ...view, items: attach(view.items) },
+        },
+      };
+    }),
+
+  setExtHostStatus: (status) => {
+    setHostHasActiveExtensions((status?.activeExtensions.length ?? 0) > 0);
+    set({ extHostStatus: status });
+  },
+
+  refreshExtHostStatus: async () => {
+    const st = await getExtensionHostStatus().catch(() => null);
+    if (st) set({ extHostStatus: st });
+  },
+
+  restartExtHost: async () => {
+    const folder = get().projects.find((p) => p.id === get().activeProjectId)?.path ?? "";
+    const st = await restartExtensionHost(folder).catch(() => null);
+    if (st) set({ extHostStatus: st });
+    get().pushToast("Extension Host", st?.runtime ? `Restarted (${st.runtime})` : "Restarted", "info");
+  },
+
+  toggleExtensionEnabled: async (id, enabled) => {
+    try {
+      const updated = await setExtensionEnabled(id, enabled);
+      set({ installedExtensions: updated });
+      await get().reloadPlugins();
+      await get().refreshExtHostStatus();
+    } catch (err) {
+      set({ extError: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  loadExtStores: async () => {
+    const stores = await getExtensionStores().catch(() => []);
+    if (stores.length > 0) set({ extStores: stores });
+  },
+
+  saveExtStores: async (stores) => {
+    const saved = await saveExtensionStores(stores).catch(() => stores);
+    set({ extStores: saved });
+  },
+
+  setActiveExtStoreId: (id) => set({ activeExtStoreId: id }),
+
+  setExtStatusBarItem: (item) =>
+    set((state) => {
+      const next = { ...state.extStatusBarItems };
+      if (!item.visible) {
+        delete next[item.id];
+      } else {
+        next[item.id] = item;
+      }
+      return { extStatusBarItems: next };
+    }),
+
+  appendExtOutput: (ev) =>
+    set((state) => {
+      const prev = ev.clear ? "" : state.extOutputChannels[ev.channel] ?? "";
+      const next = (prev + ev.text).slice(-12000);
+      return {
+        extOutputChannels: { ...state.extOutputChannels, [ev.channel]: next },
+      };
+    }),
+
+  updateExtProgress: (ev) =>
+    set((state) => {
+      const next = { ...state.extProgress };
+      if (ev.done) delete next[ev.id];
+      else next[ev.id] = { title: ev.title ?? next[ev.id]?.title ?? "Working…", message: ev.message };
+      return { extProgress: next };
+    }),
 
   upsertExtWebview: (panel) =>
     set((state) => {
@@ -1844,7 +1963,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   searchExtensions: async (query, category) => {
     set({ extSearching: true, extError: null });
     try {
-      const extSearchResults = await searchOpenVsx(query, category);
+      const storeId = get().activeExtStoreId;
+      const extSearchResults = await searchOpenVsx(query, category, storeId === "all" ? undefined : storeId);
       set({ extSearchResults, extSearching: false });
     } catch (err) {
       set({
@@ -1934,6 +2054,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     set((state) => ({
       toasts: [...state.toasts.slice(-3), { id, title, message, kind }],
     }));
+    window.dispatchEvent(
+      new CustomEvent("mcode:notification", { detail: { title, message, kind } })
+    );
     window.setTimeout(() => {
       get().dismissToast(id);
     }, 4500);

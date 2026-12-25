@@ -48,6 +48,7 @@ pub struct AgentStatus {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStreamChunk {
+    pub activity: Option<String>,
     pub request_id: String,
     pub delta: String,
     pub done: bool,
@@ -538,376 +539,8 @@ pub fn agent_cancel_run(state: State<'_, AgentRunnerState>, request_id: String) 
     }
 }
 
-fn shorten_target(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.contains('\\') || trimmed.contains('/') {
-        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") && !trimmed.contains(' ') {
-            if let Some(name) = std::path::Path::new(trimmed).file_name().and_then(|s| s.to_str()) {
-                if !name.is_empty() {
-                    return name.to_string();
-                }
-            }
-        }
-    }
-    if trimmed.chars().count() > 90 {
-        let short: String = trimmed.chars().take(87).collect();
-        format!("{short}...")
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn extract_tool_action(name: &str, input: Option<&serde_json::Value>) -> String {
-    let label = match name {
-        "read_file" | "view_file" | "list_dir" | "read" | "view" => "Analyzed",
-        "edit_file" | "replace_file_content" | "multi_replace_file_content" | "edit" => "Edited",
-        "write_file" | "write_to_file" | "create_file" | "write" => "Created",
-        "run_command" | "bash" | "shell" | "exec" => "Ran",
-        "grep_search" | "find_by_name" | "search_web" | "grep" | "glob" | "search" => "Searched",
-        "manage_task" => "Task",
-        other => other,
-    };
-
-    let parsed_owned: Option<serde_json::Value> = input.and_then(|v| {
-        v.as_str()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-    });
-    let resolved = parsed_owned.as_ref().or(input);
-    let obj_val = resolved.and_then(|v| {
-        v.get("parameters")
-            .or_else(|| v.get("tool_input"))
-            .or_else(|| v.get("params"))
-            .or_else(|| v.get("args"))
-            .or(Some(v))
-    });
-
-    let target = obj_val.and_then(|obj| {
-        for key in [
-            "Path",
-            "path",
-            "file_path",
-            "filePath",
-            "TargetFile",
-            "file",
-            "filename",
-            "target",
-            "CommandLine",
-            "command",
-            "cmd",
-            "toolSummary",
-            "query",
-            "pattern",
-            "SearchPath",
-            "DirectoryPath",
-            "Action",
-            "TaskId",
-            "url",
-            "Description",
-        ] {
-            if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
-                if !s.trim().is_empty() {
-                    return Some(shorten_target(s));
-                }
-            }
-        }
-        if let Some(map) = obj.as_object() {
-            for (k, v) in map {
-                if matches!(
-                    k.as_str(),
-                    "type" | "subtype" | "role" | "name" | "tool" | "tool_name" | "toolName" | "id"
-                ) {
-                    continue;
-                }
-                if let Some(s) = v.as_str() {
-                    if !s.trim().is_empty() {
-                        return Some(shorten_target(s));
-                    }
-                }
-            }
-        }
-        None
-    });
-
-    let line_suffix = obj_val
-        .and_then(|obj| {
-            let s = obj.get("StartLine").or_else(|| obj.get("start_line")).and_then(|v| v.as_u64());
-            let e = obj.get("EndLine").or_else(|| obj.get("end_line")).and_then(|v| v.as_u64());
-            match (s, e) {
-                (Some(st), Some(en)) => Some(format!(" #L{st}-{en}")),
-                (Some(st), None) => Some(format!(" #L{st}")),
-                _ => None,
-            }
-        })
-        .unwrap_or_default();
-
-    match target {
-        Some(t) if !t.is_empty() => format!("\n{label} {t}{line_suffix}\n"),
-        _ => String::new(),
-    }
-}
-
-fn extract_any_text_recursive(val: &serde_json::Value, out: &mut String, streamed_text: &mut bool) {
-    match val {
-        serde_json::Value::Object(map) => {
-            if let Some(serde_json::Value::String(r)) = map.get("role") {
-                if r == "user" {
-                    return;
-                }
-            }
-            if map.get("thought").and_then(|v| v.as_bool()) == Some(true) {
-                if let Some(t) = map.get("text").or_else(|| map.get("thinking")).and_then(|v| v.as_str()) {
-                    let clean = t.trim();
-                    if !clean.is_empty() {
-                        out.push_str(&format!("\n<thought>{clean}</thought>\n"));
-                    }
-                    return;
-                }
-            }
-            if let Some(name) = map
-                .get("tool_name")
-                .or_else(|| map.get("toolName"))
-                .and_then(|v| v.as_str())
-            {
-                let input = map.get("input").or_else(|| map.get("args")).or_else(|| map.get("arguments"));
-                out.push_str(&extract_tool_action(name, input));
-                return;
-            }
-            for key in ["delta", "text", "content", "thinking", "reasoning", "result", "response", "message"] {
-                if let Some(v) = map.get(key) {
-                    if let Some(s) = v.as_str() {
-                        if !s.is_empty() {
-                            if key == "thinking" || key == "reasoning" {
-                                out.push_str(&format!("\n<thought>{}</thought>\n", s.trim()));
-                            } else {
-                                *streamed_text = true;
-                                out.push_str(s);
-                            }
-                        }
-                    } else {
-                        extract_any_text_recursive(v, out, streamed_text);
-                    }
-                }
-            }
-            for (k, v) in map {
-                if !matches!(
-                    k.as_str(),
-                    "delta"
-                        | "text"
-                        | "content"
-                        | "thinking"
-                        | "reasoning"
-                        | "result"
-                        | "response"
-                        | "message"
-                        | "type"
-                        | "subtype"
-                        | "role"
-                        | "id"
-                        | "model"
-                        | "usage"
-                        | "session_id"
-                        | "timestamp"
-                ) && (v.is_object() || v.is_array())
-                {
-                    extract_any_text_recursive(v, out, streamed_text);
-                }
-            }
-        }
-        serde_json::Value::Array(arr) => {
-            for item in arr {
-                extract_any_text_recursive(item, out, streamed_text);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn format_agy_stream_line(raw: &str, streamed_text: &mut bool) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-        *streamed_text = true;
-        return Some(raw.to_string());
-    };
-
-    let kind = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    let subtype = val.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
-    let role = val.get("role").and_then(|v| v.as_str()).unwrap_or("");
-
-    if role == "user" || kind == "init" || kind == "system" || kind == "thread.started" || kind == "turn.started" {
-        return None;
-    }
-
-    if kind == "error" || val.get("error").is_some() {
-        let err_msg = val
-            .get("error")
-            .and_then(|e| e.as_str().or_else(|| e.get("message").and_then(|m| m.as_str())))
-            .or_else(|| val.get("message").and_then(|m| m.as_str()))
-            .unwrap_or(trimmed);
-        return Some(format!("\nError: {err_msg}\n"));
-    }
-
-    if val.get("thought").and_then(|v| v.as_bool()) == Some(true)
-        || kind == "thinking"
-        || kind == "reasoning"
-        || kind == "thought"
-        || kind == "response.reasoning_summary_text.delta"
-    {
-        if let Some(t) = val
-            .get("thinking")
-            .or_else(|| val.get("reasoning"))
-            .or_else(|| val.get("text"))
-            .or_else(|| val.get("delta"))
-            .and_then(|v| v.as_str())
-        {
-            let clean = t.trim();
-            if !clean.is_empty() {
-                return Some(format!("\n<thought>{clean}</thought>\n"));
-            }
-        }
-        return None;
-    }
-
-    if kind == "tool_use" || kind == "tool_call" || subtype == "tool_use" {
-        let name = val
-            .get("name")
-            .or_else(|| val.get("tool"))
-            .or_else(|| val.get("tool_name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("tool");
-        let input = val
-            .get("input")
-            .or_else(|| val.get("args"))
-            .or_else(|| val.get("arguments"))
-            .or_else(|| val.get("parameters"))
-            .or_else(|| val.get("params"));
-        return Some(extract_tool_action(name, input));
-    }
-
-    if kind == "item.completed" || kind == "item.started" {
-        if let Some(item) = val.get("item") {
-            let itype = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            if itype == "reasoning" {
-                if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
-                    if !t.trim().is_empty() {
-                        return Some(format!("\n<thought>{}</thought>\n", t.trim()));
-                    }
-                }
-            } else if itype == "command_execution" {
-                if let Some(cmd_str) = item.get("command").and_then(|v| v.as_str()) {
-                    return Some(format!("\nRan {cmd_str}\n"));
-                }
-            } else if itype == "file_change" {
-                if let Some(path) = item.get("path").and_then(|v| v.as_str()) {
-                    return Some(format!("\nEdited {path}\n"));
-                }
-            } else if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
-                *streamed_text = true;
-                return Some(t.to_string());
-            }
-        }
-        return None;
-    }
-
-    if kind == "content_block_start" {
-        if let Some(cb) = val.get("content_block") {
-            let cb_type = cb.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            if cb_type == "tool_use" {
-                let has_input = cb
-                    .get("input")
-                    .and_then(|v| v.as_object())
-                    .map(|m| !m.is_empty())
-                    .unwrap_or(false);
-                if has_input {
-                    let name = cb.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
-                    return Some(extract_tool_action(name, cb.get("input")));
-                }
-            }
-        }
-        return None;
-    }
-
-    if kind == "content_block_delta" || kind == "response.output_text.delta" {
-        if let Some(delta) = val.get("delta") {
-            if let Some(s) = delta.as_str() {
-                *streamed_text = true;
-                return Some(s.to_string());
-            }
-            let d_type = delta.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            if d_type == "thinking_delta" {
-                if let Some(t) = delta.get("thinking").and_then(|v| v.as_str()) {
-                    return Some(format!("<thought>{t}</thought>"));
-                }
-            }
-            if let Some(t) = delta.get("text").and_then(|v| v.as_str()) {
-                *streamed_text = true;
-                return Some(t.to_string());
-            }
-        }
-        return None;
-    }
-
-    if kind == "assistant" || kind == "message" || role == "assistant" || role == "model" {
-        if let Some(msg) = val.get("message").or(Some(&val)) {
-            if let Some(arr) = msg.get("content").or_else(|| msg.get("parts")).and_then(|v| v.as_array()) {
-                let mut out = String::new();
-                for item in arr {
-                    let itype = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                    if itype == "thinking" || item.get("thought").and_then(|v| v.as_bool()) == Some(true) {
-                        if let Some(t) = item.get("thinking").or_else(|| item.get("text")).and_then(|v| v.as_str()) {
-                            let clean = t.trim();
-                            if !clean.is_empty() {
-                                out.push_str(&format!("\n<thought>{clean}</thought>\n"));
-                            }
-                        }
-                    } else if itype == "tool_use" || item.get("functionCall").is_some() {
-                        let fc = item.get("functionCall").unwrap_or(item);
-                        let name = fc.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
-                        let input = fc
-                            .get("input")
-                            .or_else(|| fc.get("args"))
-                            .or_else(|| fc.get("arguments"))
-                            .or_else(|| fc.get("parameters"))
-                            .or_else(|| fc.get("params"))
-                            .or(Some(fc));
-                        out.push_str(&extract_tool_action(name, input));
-                    } else if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
-                        *streamed_text = true;
-                        out.push_str(t);
-                    }
-                }
-                if !out.is_empty() {
-                    return Some(out);
-                }
-            } else if let Some(t) = msg.get("content").or_else(|| msg.get("text")).and_then(|v| v.as_str()) {
-                *streamed_text = true;
-                return Some(t.to_string());
-            }
-        }
-    }
-
-    if kind == "result" {
-        if !*streamed_text {
-            if let Some(r) = val.get("result").or_else(|| val.get("response")).and_then(|v| v.as_str()) {
-                if !r.trim().is_empty() {
-                    *streamed_text = true;
-                    return Some(r.to_string());
-                }
-            }
-        }
-        return None;
-    }
-
-    let mut fallback_out = String::new();
-    extract_any_text_recursive(&val, &mut fallback_out, streamed_text);
-    if !fallback_out.is_empty() {
-        return Some(fallback_out);
-    }
-
-    None
-}
+#[path = "agent_stream.rs"]
+mod agent_stream;
 
 #[tauri::command]
 pub async fn agent_run_prompt(
@@ -943,19 +576,20 @@ pub async fn agent_run_prompt(
                 "-p",
                 &prompt,
                 "--output-format",
-                "text",
+                "stream-json",
+                "--verbose",
                 "--permission-mode",
                 "acceptEdits",
             ]);
         }
         "codex" => {
-            cmd.args(["exec", "--full-auto", &prompt]);
+            cmd.args(["exec", "--json", "--sandbox", "workspace-write", &prompt]);
         }
         "gemini" => {
-            cmd.args(["-p", &prompt, "--yolo"]);
+            cmd.args(["-p", &prompt, "--yolo", "--output-format", "stream-json"]);
         }
         "opencode" => {
-            cmd.args(["run", &prompt]);
+            cmd.args(["run", "--format", "json", &prompt]);
         }
         "agy" => {
             cmd.args([
@@ -1004,42 +638,38 @@ pub async fn agent_run_prompt(
         guard.insert(request_id.clone(), Arc::clone(&child_arc));
     }
 
-    let is_agy = agent_id == "agy";
     let req_clone = request_id.clone();
     let chunk_out = on_chunk.clone();
     let stdout_handle = std::thread::spawn(move || {
+        let mut stream = agent_stream::Stream::default();
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
             let mut line = String::new();
-            let mut streamed_text = false;
             while let Ok(n) = reader.read_line(&mut line) {
                 if n == 0 {
                     break;
                 }
-                let delta = if is_agy {
-                    format_agy_stream_line(&line, &mut streamed_text)
-                } else {
-                    Some(line.clone())
-                };
-                if let Some(text) = delta {
-                    if !text.is_empty() {
-                        let _ = chunk_out.send(AgentStreamChunk {
-                            request_id: req_clone.clone(),
-                            delta: text,
-                            done: false,
-                            error: None,
-                        });
-                    }
+                for event in stream.parse(&line) {
+                    let (delta, activity) = match event {
+                        agent_stream::Event::Text(text) => (text, None),
+                        agent_stream::Event::Activity(label) => (String::new(), Some(label)),
+                    };
+                    let _ = chunk_out.send(AgentStreamChunk {
+                        request_id: req_clone.clone(),
+                        delta,
+                        activity,
+                        done: false,
+                        error: None,
+                    });
                 }
                 line.clear();
             }
         }
+        stream.error
     });
 
     let err_buf = Arc::new(Mutex::new(String::new()));
     let err_clone = Arc::clone(&err_buf);
-    let err_req_clone = request_id.clone();
-    let err_chunk_out = on_chunk.clone();
     let stderr_handle = std::thread::spawn(move || {
         if let Some(err) = stderr {
             let mut reader = BufReader::new(err);
@@ -1049,16 +679,8 @@ pub async fn agent_run_prompt(
                     break;
                 }
                 if let Ok(mut b) = err_clone.lock() {
-                    b.push_str(&line);
-                }
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    let _ = err_chunk_out.send(AgentStreamChunk {
-                        request_id: err_req_clone.clone(),
-                        delta: format!("\n<thought>{trimmed}</thought>\n"),
-                        done: false,
-                        error: None,
-                    });
+                    let remaining = 4096usize.saturating_sub(b.len());
+                    b.extend(line.chars().take(remaining));
                 }
                 line.clear();
             }
@@ -1066,13 +688,13 @@ pub async fn agent_run_prompt(
     });
 
     let status = tokio::task::spawn_blocking(move || {
-        let _ = stdout_handle.join();
+        let stream_error = stdout_handle.join().unwrap_or_else(|_| Some("Agent stream stopped".into()));
         let _ = stderr_handle.join();
-        child_arc.lock().ok().and_then(|mut c| c.wait().ok())
+        let exit = child_arc.lock().ok().and_then(|mut c| c.wait().ok());
+        (exit, stream_error)
     })
     .await
-    .ok()
-    .flatten();
+    .unwrap_or_else(|e| (None, Some(e.to_string())));
 
     {
         let mut guard = state.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -1084,23 +706,18 @@ pub async fn agent_run_prompt(
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
 
-    let ok = status.map(|s| s.success()).unwrap_or(false);
-    if !ok && !err_text.is_empty() {
-        let _ = on_chunk.send(AgentStreamChunk {
-            request_id,
-            delta: String::new(),
-            done: true,
-            error: Some(err_text),
-        });
-    } else {
-        let _ = on_chunk.send(AgentStreamChunk {
-            request_id,
-            delta: String::new(),
-            done: true,
-            error: None,
-        });
-    }
-
+    let error = status.1.or_else(|| {
+        if status.0.is_some_and(|s| s.success()) {
+            None
+        } else if err_text.is_empty() {
+            Some("Agent exited without a successful result".into())
+        } else {
+            Some(err_text)
+        }
+    });
+    let _ = on_chunk.send(AgentStreamChunk {
+        request_id, activity: None, delta: String::new(), done: true, error,
+    });
     Ok(())
 }
 

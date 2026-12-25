@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Clock, Cpu, GitBranch, ShieldCheck, ShieldWarning, Users } from "@phosphor-icons/react";
 import { isWorkspacePathTrusted, useIdeStore } from "../store/useIdeStore";
-import { wakatimeGetStatus, wakatimeSendHeartbeat } from "../types/tauri";
+import { wakatimeGetStatus, wakatimeSendHeartbeat, sendNodeExtensionHost } from "../types/tauri";
 
 function detectLang(name?: string): string {
   if (!name) return "Plain Text";
@@ -59,7 +59,12 @@ export function StatusBar() {
   const collabConnected = useIdeStore((s) => s.collabConnected);
   const collabHost = useIdeStore((s) => s.collabHost);
   const collabPeers = useIdeStore((s) => s.collabPeers);
+  const extHostStatus = useIdeStore((s) => s.extHostStatus);
+  const extStatusBarItems = useIdeStore((s) => s.extStatusBarItems);
+  const extProgress = useIdeStore((s) => s.extProgress);
   const isTrusted = !activeProject || isWorkspacePathTrusted(activeProject.path, trustedWorkspaces);
+  const activeExtProgress = Object.values(extProgress)[0];
+  const extItemsList = Object.values(extStatusBarItems);
   const activeFileName = useIdeStore((s) => {
     if (!s.activeCenterTarget || s.activeCenterTarget.startsWith("special:")) return null;
     return s.openTabs.find((t) => t.path === s.activeCenterTarget)?.name ?? null;
@@ -122,8 +127,6 @@ export function StatusBar() {
       className="h-7 shrink-0 border-t px-2 flex items-center justify-between text-[11.5px] leading-none tabular-nums overflow-hidden select-none"
       style={{
         background: "color-mix(in srgb, var(--surface-shell) 58%, transparent)",
-        backdropFilter: ecoMode ? "none" : "blur(var(--glass-blur)) saturate(160%)",
-        WebkitBackdropFilter: ecoMode ? "none" : "blur(var(--glass-blur)) saturate(160%)",
         borderColor: "var(--line)",
         color: "var(--text-muted)",
       }}
@@ -198,6 +201,54 @@ export function StatusBar() {
               : "Collab"}
           </span>
         </button>
+
+        {extHostStatus && extHostStatus.state !== "stopped" && (
+          <button
+            type="button"
+            onClick={() => selectLeftTab("extensions")}
+            className="pressable h-6 px-2 flex items-center gap-1 rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer mono-font"
+            title={`Extension Host (${extHostStatus.runtime ?? "js"} ${extHostStatus.runtimeVersion ?? ""}) · ${extHostStatus.activeExtensions.length} active, ${extHostStatus.pendingExtensions.length} lazy`}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{
+                background:
+                  extHostStatus.state === "ready"
+                    ? "var(--sem-positive)"
+                    : extHostStatus.state === "crashed"
+                    ? "var(--sem-negative)"
+                    : "var(--sem-warning)",
+              }}
+            />
+            <span>
+              {extHostStatus.runtime ?? "ext"} ({extHostStatus.activeExtensions.length})
+            </span>
+          </button>
+        )}
+
+        {activeExtProgress && (
+          <span className="h-6 px-2 flex items-center gap-1.5 text-[11px] truncate max-w-52" style={{ color: "var(--accent)" }}>
+            <span className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0" style={{ background: "var(--accent)" }} />
+            <span className="truncate">{activeExtProgress.message || activeExtProgress.title}</span>
+          </span>
+        )}
+
+        {extItemsList.slice(0, 4).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            disabled={!item.command}
+            onClick={() => {
+              if (item.command) {
+                void sendNodeExtensionHost({ type: "execute-command", id: item.command, args: [] });
+              }
+            }}
+            title={item.tooltip || item.text || item.id}
+            className="pressable h-6 px-2 flex items-center rounded-md hover:bg-[var(--hover)] hover:text-[var(--text-primary)] cursor-pointer disabled:cursor-default truncate max-w-36"
+          >
+            <span className="truncate">{(item.text || "").replace(/\$\([^)]+\)\s*/g, "")}</span>
+          </button>
+        ))}
       </div>
 
       <div className="flex items-center gap-0.5 shrink-0">

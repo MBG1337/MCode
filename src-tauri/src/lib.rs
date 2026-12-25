@@ -1,6 +1,7 @@
 pub mod commands;
+pub mod exthost;
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent, WindowEvent};
 use commands::agents::AgentRunnerState;
 use commands::ai::AiState;
 use commands::discord_rpc::DiscordRpcState;
@@ -10,6 +11,7 @@ use commands::preview_proxy::PreviewProxyState;
 use commands::pty::PtyManager;
 use commands::wakatime::WakaTimeHeartbeatState;
 use commands::watcher::FsWatcherState;
+use exthost::session::ExtensionHostState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,6 +26,7 @@ pub fn run() {
         .manage(AgentRunnerState::default())
         .manage(PreviewProxyState::default())
         .manage(WakaTimeHeartbeatState::default())
+        .manage(ExtensionHostState::default())
         .invoke_handler(tauri::generate_handler![
             commands::fs_ops::register_workspace_root,
             commands::fs_ops::list_dir_tree,
@@ -52,10 +55,14 @@ pub fn run() {
             commands::pty::write_pty,
             commands::pty::resize_pty,
             commands::pty::kill_pty,
+            commands::pty::kill_pty_by_tab,
+            commands::pty::kill_all_ptys,
             commands::tools::detect_environment,
             commands::tools::run_eslint,
             commands::tools::get_default_workspace,
             commands::tools::import_vscode_settings,
+            commands::tools::is_gpui_available,
+            commands::tools::switch_to_gpui_mode,
             commands::github::github_get_profile,
             commands::github::github_sign_in_token,
             commands::github::github_sign_out,
@@ -99,9 +106,23 @@ pub fn run() {
             commands::extensions::search_openvsx,
             commands::extensions::install_vsix_url,
             commands::extensions::install_local_vsix,
+            commands::extensions::list_vscode_extensions,
+            commands::extensions::import_vscode_extensions,
             commands::extensions::list_installed_extensions,
+            commands::extensions::set_extension_enabled,
+            commands::extensions::get_extension_stores,
+            commands::extensions::save_extension_stores,
             commands::extensions::read_extension_file,
+            commands::extensions::read_extension_file_base64,
             commands::extensions::uninstall_extension,
+            commands::extensions::start_node_extension_host,
+            commands::extensions::send_node_extension_host,
+            commands::extensions::get_extension_host_status,
+            commands::extensions::activate_extension_event,
+            commands::extensions::restart_extension_host,
+            commands::extensions::stop_extension_host,
+            commands::extensions::reply_ext_host_rpc,
+            commands::extensions::call_ext_host_rpc,
             commands::collab::start_collab_host,
             commands::collab::stop_collab_host,
             commands::collab::get_collab_status,
@@ -120,12 +141,47 @@ pub fn run() {
             commands::wakatime::wakatime_remove_key,
             commands::wakatime::wakatime_send_heartbeat,
         ])
+        .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if let WindowEvent::Focused(focused) = event {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                };
+                use windows_core::Interface;
+
+                if let Some(main) = window.get_webview_window("main").filter(|_| window.label() == "main") {
+                    let target = if *focused {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                    } else {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                    };
+                    // The controller belongs to this UI thread. Older runtimes
+                    // without ICoreWebView2_19 keep their default memory policy.
+                    let _ = main.with_webview(move |view| unsafe {
+                        if let Ok(core) = view.controller().CoreWebView2()
+                            .and_then(|core| core.cast::<ICoreWebView2_19>())
+                        {
+                            let _ = core.SetMemoryUsageTargetLevel(target);
+                        }
+                    });
+                }
+            }
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.app_handle().state::<PtyManager>().kill_all();
+            }
+        })
         .setup(|app| {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_icon(tauri::include_image!("icons/128x128.png"));
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MCode");
+        .build(tauri::generate_context!())
+        .expect("error while building MCode")
+        .run(|app_handle, event| {
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                app_handle.state::<PtyManager>().kill_all();
+            }
+        });
 }

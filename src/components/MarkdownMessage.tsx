@@ -61,30 +61,6 @@ function extractThoughtsAndBlocks(raw: string): {
     cleaned = cleaned.slice(0, openThinkIdx);
   }
 
-  // Extract CLI / Antigravity action trace lines at start of lines (Analyzed ..., Read ..., Edited ..., Ran ...)
-  const keptLines: string[] = [];
-  let inFence = false;
-  for (const line of cleaned.split("\n")) {
-    if (line.trim().startsWith("```")) {
-      inFence = !inFence;
-      keptLines.push(line);
-      continue;
-    }
-    if (!inFence) {
-      const t = line.trim();
-      if (
-        /^(?:Analyzed|Analyzing|Read|Reading|Inspected|Inspecting|Searched|Searching|Edited|Editing|Created|Creating|Updated|Updating|Ran|Running|Task)\s+.{2,140}$/.test(
-          t
-        )
-      ) {
-        thoughts.push(classifyStep(t));
-        continue;
-      }
-    }
-    keptLines.push(line);
-  }
-  cleaned = keptLines.join("\n").trim();
-
   // Parse fenced code blocks + tables + prose
   const blocks: MarkdownBlock[] = [];
   const fenceRe = /```([^\r\n]*)\r?\n([\s\S]*?)```/g;
@@ -391,7 +367,7 @@ const PermissionDialog = memo(function PermissionDialog({
       aria-label="Allow AI to edit file?"
     >
       <div
-        className="pointer-events-auto absolute inset-0 bg-black/40 backdrop-blur-sm"
+        className="pointer-events-auto absolute inset-0 bg-black/40"
         aria-hidden
       />
       <div

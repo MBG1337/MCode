@@ -197,6 +197,8 @@ interface AiStoreState {
 
 const initialPrefs = loadPrefs();
 
+let statusPoll: Promise<void> | undefined;
+
 export const useAiStore = create<AiStoreState>((set, get) => ({
   authMode: "agent",
   selectedAgent: "agy",
@@ -353,7 +355,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
       agyModel: agyModels.includes(s.agyModel) ? s.agyModel : "default",
     }));
   },
-  refreshAgentStatuses: async () => {
+  refreshAgentStatuses: () => statusPoll ??= (async () => {
     const agentStatuses = await agentCheckStatuses().catch(() => get().agentStatuses);
     const { installingAgentId, signingInAgentId } = get();
     const installedDone =
@@ -365,7 +367,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
       ...(installedDone ? { installingAgentId: null } : {}),
       ...(signInDone ? { signingInAgentId: null } : {}),
     });
-  },
+  })().finally(() => { statusPoll = undefined; }),
   signInAgent: (agent) => {
     const info = get().agentStatuses.find((a) => a.id === agent);
     if (!info) return;
@@ -382,6 +384,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
     }
     let checks = 0;
     const timer = window.setInterval(() => {
+      if (document.hidden && get().signingInAgentId === agent) return;
       checks++;
       if (get().signingInAgentId !== agent || checks > 45) {
         window.clearInterval(timer);
@@ -416,6 +419,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
     }
     let checks = 0;
     const timer = window.setInterval(() => {
+      if (document.hidden && get().installingAgentId === agent) return;
       checks++;
       if (get().installingAgentId !== agent || checks > 60) {
         window.clearInterval(timer);
@@ -654,6 +658,8 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
                   },
                   {
                     id: assistantMsgId,
+                    requestId,
+                    activity: authMode === "agent" ? [] : undefined,
                     role: "assistant",
                     content: "",
                     timestamp: now,
@@ -668,8 +674,20 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
       };
     });
 
-    const handleChunk = (chunk: { requestId: string; delta: string; done: boolean; error: string | null }) => {
-      if (chunk.requestId !== requestId) return;
+    const handleChunk = (chunk: import("../types/workspace").AiStreamChunk) => {
+      if (chunk.requestId !== requestId || get().streamingRequestId !== requestId) return;
+      const step = chunk.activity?.trim();
+      if (step) {
+        set(state => ({
+          threads: state.threads.map(t => t.id !== activeThreadId ? t : {
+            ...t,
+            messages: t.messages.map(m => {
+              if (m.id !== assistantMsgId || m.activity?.at(-1) === step) return m;
+              return { ...m, activity: [...(m.activity ?? []).slice(-59), step] };
+            }),
+          }),
+        }));
+      }
       if (chunk.error) {
         set((state) => ({
           streamingRequestId:
@@ -706,7 +724,13 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
               ? {
                   ...t,
                   messages: t.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, content: m.content + chunk.delta } : m
+                    m.id === assistantMsgId ? {
+                      ...m,
+                      content: m.content + chunk.delta,
+                      activity: m.activity && m.activity.at(-1) !== "Responding"
+                        ? [...m.activity.slice(-59), "Responding"]
+                        : m.activity,
+                    } : m
                   ),
                 }
               : t

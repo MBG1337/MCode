@@ -168,13 +168,85 @@ export interface OpenVsxItem {
   downloadUrl: string;
   iconUrl: string | null;
   downloadCount: number;
+  storeName?: string;
+}
+
+export interface ScannedContributionsSummary {
+  themes: number;
+  iconThemes: number;
+  productIconThemes: number;
+  languages: number;
+  grammars: number;
+  snippets: number;
+  commands: number;
+  keybindings: number;
+  debuggers: number;
+  views: number;
+  menus: number;
+  configurations: number;
+}
+
+export interface ExtensionStoreConfig {
+  id: string;
+  name: string;
+  apiUrl: string;
+  enabled: boolean;
+  kind: string;
+}
+
+export interface ExtensionHostStatus {
+  state: "stopped" | "starting" | "ready" | "crashed";
+  runtime: string | null;
+  runtimePath: string | null;
+  runtimeVersion: string | null;
+  pid: number | null;
+  ipcHook: string | null;
+  workspacePath: string;
+  activeExtensions: string[];
+  pendingExtensions: string[];
+  declarativeCount: number;
+  uptimeMs: number;
+  restartCount: number;
+  logs: string[];
 }
 
 export interface InstalledExtension {
   id: string;
   dir: string;
+  publisher?: string;
+  name?: string;
+  displayName?: string;
+  description?: string;
+  version?: string;
+  hasCode?: boolean;
+  isDeclarativeOnly?: boolean;
+  enabled?: boolean;
+  activationEvents?: string[];
+  extensionDependencies?: string[];
+  extensionPack?: string[];
+  summary?: ScannedContributionsSummary;
   manifest: Record<string, unknown>;
   files: string[];
+}
+
+export interface VsCodeExtensionCandidate {
+  id: string;
+  displayName: string;
+  version: string;
+  description: string;
+  dirName: string;
+  sourcePath: string;
+  alreadyInstalled: boolean;
+  blocked: boolean;
+  blockedReason: string | null;
+  summary: string;
+}
+
+export interface ImportVsCodeResult {
+  imported: InstalledExtension[];
+  skipped: string[];
+  failed: string[];
+  sourceDir: string | null;
 }
 
 export interface ToolAvailability {
@@ -267,8 +339,6 @@ export interface AppearanceConfig {
   animationLevel: AnimationLevel;
   windowAnimDuration: number;
   isLightTheme: boolean;
-  liquidGlass: boolean;
-  glassBlur?: number;
 }
 
 export type ThreadNotificationMode = "off" | "failures_and_completions" | "all";
@@ -315,6 +385,7 @@ export interface AiCustomSettings {
 }
 
 export interface AiStreamChunk {
+  activity?: string | null;
   requestId: string;
   delta: string;
   done: boolean;
@@ -335,6 +406,8 @@ export interface AiFixTarget {
 }
 
 export interface AiChatMessage {
+  activity?: string[];
+  requestId?: string;
   id: string;
   role: "user" | "assistant";
   content: string;

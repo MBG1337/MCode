@@ -238,12 +238,12 @@ export function AppearanceStudio({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45"
       onClick={() => setOpen(false)}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.975, y: 10, filter: "blur(8px)" }}
-        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+        initial={{ opacity: 0, scale: 0.975, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={spring.gentle}
         className="w-full max-w-5xl h-[84vh] mcode-glass-palette flex overflow-hidden"
         style={{ color: "var(--text-primary)" }}
@@ -539,27 +539,8 @@ export function AppearanceStudio({
 
                   <SettingsGroup title="Surface & Motion">
                     <SettingsRow
-                      title="Glassmorphism"
-                      description="Enable frosted glass blur across panels, navbar, and floating menus."
-                    >
-                      <ToggleSwitch
-                        checked={config.liquidGlass}
-                        onChange={(v) => patch({ liquidGlass: v })}
-                      />
-                    </SettingsRow>
-                    <div className="px-4 py-3">
-                      <SliderRow
-                        label="Glassmorphism blur"
-                        value={config.glassBlur ?? 18}
-                        unit="px"
-                        min={0}
-                        max={36}
-                        onChange={(v) => patch({ glassBlur: v })}
-                      />
-                    </div>
-                    <SettingsRow
                       title="Power Saving Mode"
-                      description="Disables blur, animations, and background language servers to save battery and RAM."
+                      description="Disables animations and background language servers to save battery and RAM."
                     >
                       <ToggleSwitch
                         checked={ecoMode}
@@ -1123,7 +1104,7 @@ export function AppearanceStudio({
                 <SettingsGroup title="About MCode">
                   <SettingsRow title="Version" description="Lightweight Tauri v2 + CodeMirror 6 IDE">
                     <span className="mono-font text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      v1.1.0
+                      v1.3.0
                     </span>
                   </SettingsRow>
                   <SettingsRow title="Author" description="Built with Rust, React, and TypeScript">

@@ -2,6 +2,65 @@
 
 Changes to MCode are listed here by release.
 
+## [1.3.0] - 2026-12-25
+
+MCode 1.3.0 adds a lightweight native editor for Windows, makes agent activity easier to follow, and fixes panel resizing.
+
+### Added
+
+- **Low Usage Mode** opens your workspace in a native GPUI editor without WebView2. Switch from Settings → Performance, Help, or the Command Palette. Use Full Mode to return to the full editor.
+- **Import from VS Code** lets you choose compatible extensions during setup or from the extension store. MCode flags unsupported extensions before import.
+- **Live agent activity** shows progress and tool calls separately from the final answer when Antigravity or another supported CLI reports them.
+
+### Changed
+
+- Redesigned Explorer, Source Control, the extension store, and Settings with solid surfaces, clearer controls, and smoother transitions.
+- Reorganized Antigravity chat around the active conversation. Agent and model selectors now sit above the message box and stack in narrow sidebars.
+- Reduced idle work in inactive editors, terminal sessions, and the extension host. Panel sizes are saved when dragging ends.
+
+### Fixed
+
+- Sidebar, terminal, and split editor dividers now follow the full drag distance. Use the arrow keys for smaller adjustments.
+- Added resize handles to all four edges and corners of the restored Windows window.
+- Kept agent and model menus inside the sidebar and corrected the shortcut to AI settings.
+
+### Windows downloads
+
+Choose **MCode_1.3.0_x64-setup.exe** for a standard installation or **MCode_1.3.0_x64_en-US.msi** for MSI deployment. Both include Low Usage Mode.
+
+## [1.2.0] - 2026-12-23
+
+### Added
+- **RSCode-Inspired Rust Extension Host Engine (`src-tauri/src/exthost/`)**:
+  - Native Rust manifest scanner (`scan.rs`, "Extensions as Data") with in-memory `CATALOG_CACHE`, zero recursive file crawling, VS Code 1.74+ implicit activation events, `extensionDependencies` activation ordering, and persistent enable/disable state.
+  - Exact 13-byte binary `PersistentProtocol` framing (`frame.rs`), binary-prefixed RPC envelopes with canonical `MainThread*` / `ExtHost*` proxy IDs (`rpc.rs`), and Windows Named Pipe / Unix Domain Socket IPC via `VSCODE_EXTHOST_IPC_HOOK` (`pipe.rs`).
+  - 3-path `MainThread*` router (`router.rs`): `Session` (inert telemetry, logger, errors, persistent `globalState`/`workspaceState`, OS-keyring `secrets`, persistent `settings.json`, async `fs`, native `ignore::WalkBuilder` `findFiles`), `Blocking` (`clipboard`, `bulkEdits`, document open/save/create), and `Forwarded` (commands, language features, diagnostics, decorations, tree views, webviews, status bar, debug, SCM, terminals).
+  - Managed lifecycle (`session.rs`) preferring **Bun `--smol`** (`54 ms` cold start, `19.8 MB` idle WorkingSet; auto-detects `%USERPROFILE%\.bun\bin\bun.exe`) with Node.js fallback (`--max-old-space-size=192 --optimize-for-size`), bounded `mpsc::channel(256)` IPC backpressure, `Stdio::null()` stdout, `Drop` cleanup, and crash-safe restart.
+  - Multi-store Open VSX gallery support, per-extension enable/disable toggles, host runtime status and logs in `ExtensionsPanel`, dynamic status bar items and progress in `StatusBar`, lazy nested `TreeView` rows, bidirectional `acquireVsCodeApi()` webview messaging, interactive message dialogs, `F12` Go to Definition, `F2` Rename Symbol, live `editor.setDecorations` highlights and ghost text, `.png`/`.webp`/`.gif` icon support, and Extension Output Channels in `BottomDrawer`.
+  - Virtual `Bun.plugin` shim alongside Node's `Module._load` patch, plus no-op stubs for telemetry and Electron packages (`applicationinsights`, `@vscode/telemetry-extractor`, `@vscode/extension-telemetry`, `vscode-telemetry`, `keytar`).
+- Standalone native desktop shell (`crates/mcode-gpui/`) built with Rust and GPUI `0.3.0` on DirectX 11 and DirectWrite (no WebView2):
+  - Frameless custom title bar with drag, minimize/maximize/close, menus, centered `Ctrl+P` search pill, detected `package.json`/`Cargo.toml` Run dropdown, and system-browser preview via `open::that`.
+  - In-memory SVG icon set (`assets.rs`), theme-adaptive three-layer `MCode` logo, 9 built-in themes (`theme.rs`), Explorer/Search/Git/Plugins sidebar, Welcome screen, editable syntax-highlighted code view with Astro `--- ... ---` frontmatter and `Ctrl+F` find, bottom Terminal/Debug/Output drawer, Command Palette, and Settings modal.
+  - Shared `%LOCALAPPDATA%\MCode` extension scanning and lazy Bun `--smol` activation (`exthost_bridge.rs`).
+  - Measured on Windows with `Cubine` open: `16.63–17.02 MB` Private Working Set (`60.1–71.71 MB` total Working Set including shared DirectX/DirectWrite DLLs), `0` child processes at idle, `10.11 MiB` release executable.
+- Modular workbench UI under `src/components/workbench/`, `src/core/`, and `src/styles/theme.css`:
+  - Split editor grid and groups (`EditorGrid`, `EditorGroup`, `TabBar`, `Breadcrumbs`, `Sash`), secondary sidebar, dedicated `SettingsView`, `KeybindingsView`, `DiffViewer`, `FileIcon`, `ContextMenu`, `RenameModal`, `NotificationToasts`, and animated `StartupSplash` that docks the logo into the navbar.
+  - Command registry (`src/core/commands.ts`), keybinding service (`src/core/keybindings.ts`), layout store (`src/core/layoutStore.ts`), time-of-day greeting helper (`src/lib/greeting.ts`), and 6 glass theme definitions in `src/core/themes.ts` (`Tokyo Night Glass`, `Dark Modern`, `MCode Obsidian Glass`, `Catppuccin Mocha Glass`, `GitHub Dark Default`, `Light Modern Glass`).
+- PTY session cleanup in `src-tauri/src/commands/pty.rs`: tracks PID and tab key per terminal session and kills process trees (`taskkill /T /F` on Windows, `kill -TERM` on Unix) when closing tabs or exiting (`kill_all`).
+
+### Changed
+- Replaced full-text `doc-change` IPC with true minimal-byte CodeMirror 6 **`doc-delta`** range splicing, lazy `doc.getText()` materialization, `32 ms` decoration coalescing + `requestAnimationFrame` editor batching, `12,000`-char output channel cap, and `Bun.gc(false)` hints on document close.
+- Added zero-IPC fast path (`hasActiveCodeExtensions()`) so typing and hovering emit zero IPC calls when only declarative themes/icons/grammars/snippets are active.
+- Upgraded TextMate highlighting (`textmateHighlighter.ts`) with per-line `StateStack` caching, `8 ms` per-frame time budget, `1,200`-char minified-line skip, `6,000`-line cap, `1,500`-entry memoized theme scope cache, flyweight decorations, and `injectTo` grammar injection support.
+
+- Switched the web UI sans font in `index.html` from `Onest`/`Outfit` to `Inter`.
+
+### Fixed
+- Wired `ExtensionHostState` and all extension host commands into `src-tauri/src/lib.rs` (previously unregistered, preventing the extension host from starting at runtime).
+- Removed the lingering theme-only filter from `list_installed_extensions` so non-theme extensions remain visible across restarts.
+- Added `'wasm-unsafe-eval'` to `script-src` and Open VSX domains to `img-src` in `tauri.conf.json` so Oniguruma WASM and store icons load in production builds.
+- Removed a duplicate `collabClient.isConnected()` sync call in `useIdeStore.ts`.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

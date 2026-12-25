@@ -313,3 +313,64 @@ pub async fn run_eslint(project_path: String) -> Result<Vec<LintDiagnostic>, Str
     .await
     .map_err(|e| format!("ESLint task failed: {e}"))?
 }
+
+fn find_gpui_binary() -> Option<PathBuf> {
+    let exe_name = if cfg!(target_os = "windows") {
+        "mcode-gpui.exe"
+    } else {
+        "mcode-gpui"
+    };
+    let mut candidates = Vec::new();
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            candidates.push(dir.join(exe_name));
+            candidates.push(dir.join("bin").join(exe_name));
+            candidates.push(dir.join("resources").join(exe_name));
+            // Dev mode: target/debug/mcode.exe -> ../../../crates/mcode-gpui/target/release/mcode-gpui.exe
+            if let Some(root) = dir.ancestors().nth(3) {
+                candidates.push(
+                    root.join("crates")
+                        .join("mcode-gpui")
+                        .join("target")
+                        .join("release")
+                        .join(exe_name),
+                );
+            }
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        candidates.push(local.join("MCode").join(exe_name));
+        candidates.push(local.join("MCode").join("bin").join(exe_name));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+#[tauri::command]
+pub fn is_gpui_available() -> bool {
+    find_gpui_binary().is_some()
+}
+
+#[tauri::command]
+pub fn switch_to_gpui_mode(
+    app: tauri::AppHandle,
+    workspace_path: Option<String>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    let gpui_exe = find_gpui_binary().ok_or_else(|| {
+        "Low Usage Mode renderer (mcode-gpui.exe) was not found alongside MCode.".to_string()
+    })?;
+
+    let mut cmd = Command::new(&gpui_exe);
+    if let Some(ws) = workspace_path.filter(|s| !s.trim().is_empty()) {
+        cmd.arg("--workspace").arg(ws);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Failed launching GPUI renderer: {e}"))?;
+
+    // Tear down PTYs and extension host before closing WebView2 so RAM frees immediately.
+    app.state::<crate::commands::pty::PtyManager>().kill_all();
+    app.state::<crate::exthost::session::ExtensionHostState>().stop(&app);
+    let launched = gpui_exe.to_string_lossy().to_string();
+    app.exit(0);
+    Ok(launched)
+}

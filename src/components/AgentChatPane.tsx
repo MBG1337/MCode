@@ -1,3 +1,5 @@
+import { commandRegistry } from "../core/commands";
+import { useLayoutStore } from "../core/layoutStore";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -77,10 +79,46 @@ const AiMessageBubble = memo(function AiMessageBubble({
         )}
         <span>{msg.timestamp}</span>
       </div>
-      <MarkdownMessage content={msg.content} fixTarget={msg.fixTarget} isStreaming={isStreaming} />
+      {msg.activity && (
+        <RunActivity steps={msg.activity} running={!!isStreaming} answering={!!msg.content} />
+      )}
+      {(msg.content || (!msg.activity && isStreaming)) && (
+        <MarkdownMessage content={msg.content} fixTarget={msg.fixTarget} isStreaming={isStreaming} />
+      )}
     </div>
   );
 });
+
+function RunActivity({ steps, running, answering }: { steps: string[]; running: boolean; answering: boolean }) {
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = expanded ?? running;
+  const history = running ? steps.slice(0, -1) : steps;
+  const last = steps.at(-1);
+  const status = running
+    ? last ?? (answering ? "Responding" : "Waiting for agent")
+    : steps.length ? "Activity" : "No activity reported";
+
+  return (
+    <div className="run-activity">
+      <button type="button" aria-expanded={open && !!history.length} disabled={!history.length}
+        onClick={() => setExpanded(!open)}>
+        {running ? <Loader2 size={14} className="animate-spin" /> : <Clock size={14} />}
+        <span className="truncate" role="status">{status}</span>
+        {history.length > 0 && <>
+          <span className="ml-auto tabular-nums">{steps.length}</span>
+          <ChevronDown size={14} style={{ transform: open ? "rotate(180deg)" : undefined }} />
+        </>}
+      </button>
+      {open && history.length > 0 && (
+        <ol>
+          {history.slice().reverse().map((step, index) => (
+            <li key={steps.length - index}>{step}</li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
 
 function GlassMenu({
   value,
@@ -118,14 +156,16 @@ function GlassMenu({
     };
   }, [open]);
 
-  const activeLabel = options.find((o) => o.value === value)?.label ?? value;
+  const activeLabel = options.find((o) => o.value === value)?.label ?? (value === "agy" ? "Antigravity" : value);
 
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <div ref={rootRef} className="agent-menu">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         title={title}
+        aria-expanded={open}
+        aria-label={title + ": " + activeLabel}
         className={`h-6 px-2 rounded-lg flex items-center gap-1 text-[11px] hover:bg-[var(--hover)] transition-colors cursor-pointer ${
           mono ? "mono-font" : "font-medium"
         }`}
@@ -142,7 +182,7 @@ function GlassMenu({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.98 }}
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute left-0 bottom-8 min-w-44 max-h-56 overflow-y-auto mcode-glass-palette p-1 z-50"
+            className="absolute left-0 right-0 bottom-full mb-1 max-h-[min(35vh,220px)] overflow-y-auto mcode-glass-palette p-1 z-50"
           >
             {options.map((opt) => {
               const selected = opt.value === value;
@@ -254,10 +294,10 @@ export function AgentChatPane() {
   const setPendingAiMerge = useIdeStore((s) => s.setPendingAiMerge);
   const openFile = useIdeStore((s) => s.openFile);
   const updateDraft = useIdeStore((s) => s.updateDraft);
-  const setAppearanceOpen = useIdeStore((s) => s.setAppearanceOpen);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const followOutput = useRef(true);
 
   useEffect(() => {
     if (composerDraft && inputRef.current) {
@@ -269,7 +309,12 @@ export function AgentChatPane() {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeThread?.messages.length, streamingRequestId]);
+  }, [activeThread?.id, activeThread?.messages.length]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && followOutput.current) el.scrollTop = el.scrollHeight;
+  }, [activeThread?.messages]);
 
   useEffect(() => {
     void syncAgyHistory();
@@ -326,7 +371,7 @@ export function AgentChatPane() {
   };
 
   const currentAgentInfo =
-    agentStatuses.find((a) => a.id === selectedAgent) ?? agentStatuses[0];
+    agentStatuses.find((a) => a.id === selectedAgent);
 
   const providerMeta = AI_PROVIDERS.find((p) => p.id === provider) ?? AI_PROVIDERS[0];
   const liveModels = fetchedModels[provider];
@@ -356,16 +401,16 @@ export function AgentChatPane() {
   return (
     <div className="h-full flex flex-col min-w-0">
       {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div ref={scrollRef} onScroll={({ currentTarget: el }) => {
+        followOutput.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      }} className="agent-messages flex-1 min-h-0 overflow-y-auto space-y-4">
         {!activeThread || activeThread.messages.length === 0 ? (
-          <div className="pt-4 space-y-4">
+          <div className="agent-welcome space-y-4">
             <div className="space-y-1">
-              <div className="text-[14px] font-medium">{projectName}</div>
+              <div className="text-[16px] font-semibold tracking-tight">Start a conversation</div>
               <div className="text-[12px] mono-font" style={{ color: "var(--text-muted)" }}>
-                {branch} ·{" "}
-                {authMode === "agent"
-                  ? currentAgentInfo?.label ?? selectedAgent
-                  : `${providerMeta.label} · ${modelId || "no model"}`}
+                {projectName} · {branch}{" "}
+
               </div>
             </div>
 
@@ -524,7 +569,7 @@ export function AgentChatPane() {
             {authMode === "api" && !hasKey && (
               <button
                 type="button"
-                onClick={() => setAppearanceOpen(true)}
+                onClick={() => { useLayoutStore.getState().setSettingsCategory("ai"); commandRegistry.execute("workbench.action.openSettings"); }}
                 className="w-full t3-card p-3 text-left text-[12px] cursor-pointer hover:bg-[var(--hover)]"
                 style={{ borderColor: "var(--accent-border)", color: "var(--accent)" }}
               >
@@ -532,7 +577,7 @@ export function AgentChatPane() {
               </button>
             )}
 
-            <div className="divide-y rounded-lg border overflow-hidden" style={{ borderColor: "var(--line)" }}>
+            <div className="agent-prompts" style={{ borderColor: "var(--line)" }}>
               {[
                 "Explain current file",
                 "Check workspace errors",
@@ -553,11 +598,12 @@ export function AgentChatPane() {
               ))}
             </div>
 
+            {authMode === "agent" && selectedAgent === "agy" && (
             <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--line)" }}>
               <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
                 <span className="flex items-center gap-1.5 font-medium">
                   <Clock className="w-3 h-3" />
-                  <span>Agent History ({agyHistory.length})</span>
+                  <span>Recent chats</span>
                 </span>
                 <button
                   type="button"
@@ -588,7 +634,7 @@ export function AgentChatPane() {
                   ))}
                 </div>
               )}
-            </div>
+            </div>)}
           </div>
         ) : (
           activeThread.messages.map((msg, idx) => (
@@ -596,7 +642,7 @@ export function AgentChatPane() {
               key={msg.id}
               msg={msg}
               isStreaming={
-                isStreaming &&
+                isStreaming && msg.requestId === streamingRequestId &&
                 msg.role === "assistant" &&
                 idx === activeThread.messages.length - 1
               }
@@ -817,6 +863,46 @@ export function AgentChatPane() {
           )}
         </AnimatePresence>
 
+        <div className="agent-models">
+          {authMode === "agent" ? (
+            <div className="flex items-center gap-0.5 min-w-0">
+              <GlassMenu
+                value={selectedAgent}
+                onChange={(v) => setSelectedAgent(v as CliAgentId)}
+                title="Switch CLI Agent"
+                maxWidth="max-w-28"
+                options={(agentStatuses.some((a) => a.installed)
+                  ? agentStatuses.filter((a) => a.installed || a.id === selectedAgent)
+                  : agentStatuses
+                ).map((a) => ({ value: a.id, label: a.label }))}
+              />
+
+              {selectedAgent === "agy" && (
+                <GlassMenu
+                  value={agyModel}
+                  onChange={setAgyModel}
+                  title="Select Antigravity model"
+                  mono
+                  maxWidth="max-w-36"
+                  options={agyModels.map((m) => ({ value: m, label: m }))}
+                />
+              )}
+            </div>
+          ) : (
+            <GlassMenu
+              value={modelId}
+              onChange={setModelId}
+              title="Switch API Model"
+              mono
+              maxWidth="max-w-36"
+              options={
+                modelsForProvider.length === 0
+                  ? [{ value: modelId || "", label: modelsLoading ? "Fetching…" : providerMeta.label }]
+                  : modelsForProvider.map((m) => ({ value: m, label: m }))
+              }
+            />
+          )}
+        </div>
         <div
           className="composer-shell rounded-2xl border relative"
           style={{
@@ -947,7 +1033,7 @@ export function AgentChatPane() {
             style={{ color: "var(--text-primary)" }}
           />
 
-          <div className="px-2 pb-2 pt-1 flex items-center justify-between gap-2">
+          <div className="agent-tools px-2 pb-2 pt-1 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 min-w-0 relative">
               <button
                 type="button"
@@ -1057,45 +1143,6 @@ export function AgentChatPane() {
                 /
               </button>
 
-              {authMode === "agent" ? (
-                <div className="flex items-center gap-0.5 min-w-0">
-                  <GlassMenu
-                    value={selectedAgent}
-                    onChange={(v) => setSelectedAgent(v as CliAgentId)}
-                    title="Switch CLI Agent"
-                    maxWidth="max-w-28"
-                    options={(agentStatuses.some((a) => a.installed)
-                      ? agentStatuses.filter((a) => a.installed || a.id === selectedAgent)
-                      : agentStatuses
-                    ).map((a) => ({ value: a.id, label: a.label }))}
-                  />
-
-                  {selectedAgent === "agy" && (
-                    <GlassMenu
-                      value={agyModel}
-                      onChange={setAgyModel}
-                      title="Select Antigravity model"
-                      mono
-                      maxWidth="max-w-36"
-                      options={agyModels.map((m) => ({ value: m, label: m }))}
-                    />
-                  )}
-                </div>
-              ) : (
-                <GlassMenu
-                  value={modelId}
-                  onChange={setModelId}
-                  title="Switch API Model"
-                  mono
-                  maxWidth="max-w-36"
-                  options={
-                    modelsForProvider.length === 0
-                      ? [{ value: modelId || "", label: modelsLoading ? "Fetching…" : providerMeta.label }]
-                      : modelsForProvider.map((m) => ({ value: m, label: m }))
-                  }
-                />
-              )}
-
               {authMode === "api" && (
                 <button
                   type="button"
@@ -1114,7 +1161,7 @@ export function AgentChatPane() {
             <div className="flex items-center gap-1.5 shrink-0">
               {sessionUsage.requests > 0 && (
                 <span
-                  className="text-[10px] mono-font px-1.5"
+                  className="agent-usage text-[10px] mono-font px-1.5"
                   style={{ color: "var(--text-muted)" }}
                   title={`Session usage: ${sessionUsage.requests} requests · ~${sessionUsage.inputTokensEst} in / ~${sessionUsage.outputTokensEst} out tokens`}
                 >

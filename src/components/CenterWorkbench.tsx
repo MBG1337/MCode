@@ -4,6 +4,7 @@ import { Columns2, FileCode2, GitCompare, Globe, Save, ShieldAlert, X } from "lu
 import { spring } from "../lib/motion";
 import { is3dModelFile, isHtmlPreviewFile, isImageFile, isWorkspacePathTrusted, useIdeStore } from "../store/useIdeStore";
 import { CodeMirrorWorkbenchEditor } from "./CodeMirrorWorkbenchEditor";
+import { wrapWebviewHtml } from "../vscode/cmPluginBridge";
 import { WelcomeScreen } from "./WelcomeScreen";
 
 const DiffPane = lazy(() =>
@@ -368,9 +369,10 @@ export function CenterWorkbench() {
               return panel ? (
                 <iframe
                   key={panel.panelId}
-                  srcDoc={panel.html}
+                  data-panel-id={panel.panelId}
+                  srcDoc={wrapWebviewHtml(panel.panelId, panel.html)}
                   title={panel.title}
-                  sandbox="allow-scripts allow-forms"
+                  sandbox="allow-scripts allow-forms allow-modals"
                   className="w-full h-full border-0 bg-white"
                 />
               ) : (

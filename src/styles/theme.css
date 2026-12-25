@@ -1,0 +1,106 @@
+:root {
+  /* Ambient & Base */
+  --bg-canvas: #07080d;
+  --accent: #7aa2f7;
+  --accent-hover: #8fb4ff;
+  --accent-fg: #0b0e17;
+  --accent-rgb: 122, 162, 247;
+  --accent-glow: rgba(122, 162, 247, 0.22);
+  --accent-soft: rgba(122, 162, 247, 0.14);
+  --accent-border: rgba(122, 162, 247, 0.44);
+  --accent-secondary: #7dcfff;
+
+  /* Opaque surfaces */
+  --glass-titlebar: #0b0d16;
+  --glass-activitybar: #0a0c14;
+  --glass-sidebar: #0c0f19;
+  --glass-editor: #090b12;
+  --glass-panel: #0a0d16;
+  --glass-statusbar: #080a10;
+  --glass-overlay: #141824;
+  --bg-overlay-solid: #141824;
+  --bg-editor-solid: #0d1018;
+
+  /* Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-focus: #7aa2f7;
+
+
+  /* Shadows */
+  --shadow-overlay: 0 10px 26px rgba(0, 0, 0, 0.28);
+  --shadow-menu: 0 5px 16px rgba(0, 0, 0, 0.24);
+  --shadow-float: var(--shadow-overlay);
+
+  /* Mapped Workbench Tokens */
+  --bg-titlebar: var(--glass-titlebar);
+  --bg-activitybar: var(--glass-activitybar);
+  --bg-sidebar: var(--glass-sidebar);
+  --bg-editor: var(--glass-editor);
+  --bg-panel: var(--glass-panel);
+  --bg-statusbar: var(--glass-statusbar);
+  --bg-statusbar-text: #a9b1d6;
+  --bg-elevated: var(--bg-overlay-solid);
+  --bg-input: rgba(6, 8, 14, 0.72);
+  --bg-hover: rgba(255, 255, 255, 0.085);
+  --bg-active: rgba(122, 162, 247, 0.13);
+  --bg-selection: rgba(122, 162, 247, 0.22);
+  --tab-active-bg: rgba(14, 17, 28, 0.72);
+  --tab-inactive-bg: rgba(10, 12, 20, 0.34);
+  --sash-hover: #7aa2f7;
+
+  /* Ambient Mesh Tints */
+
+  /* Typography */
+  --text-primary: #e6ebf5;
+  --text-secondary: #9aa5ce;
+  --text-muted: #565f89;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+
+  /* Semantic Status Colors */
+  --sem-positive: #9ece6a;
+  --sem-negative: #f7768e;
+  --sem-warning: #e0af68;
+  --sem-info: #7dcfff;
+
+  /* Motion */
+  --ease-workbench: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-vscode: var(--ease-workbench);
+}
+
+/* Solid workbench surfaces */
+.glass-titlebar {
+  background: var(--glass-titlebar);
+  border-color: var(--border-subtle);
+}
+
+.glass-activitybar {
+  background: var(--glass-activitybar);
+  border-color: var(--border-subtle);
+}
+
+.glass-sidebar {
+  background: var(--glass-sidebar);
+  border-color: var(--border-subtle);
+}
+
+.glass-editor {
+  background: var(--glass-editor);
+}
+
+.glass-panel {
+  background: var(--glass-panel);
+  border-color: var(--border-subtle);
+}
+
+.glass-statusbar {
+  background: var(--glass-statusbar);
+  border-color: var(--border-subtle);
+}
+
+.glass-overlay {
+  background-color: var(--bg-overlay-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-overlay);
+}

@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { AtSign, FileCode2, Hash, Search, Terminal } from "lucide-react";
 import { getRegisteredEditorView } from "../lib/aiContext";
 import { requestExtFormat } from "../vscode/cmPluginBridge";
+import { activateExtensionEvent } from "../types/tauri";
 import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
 import { useIdeStore, isHtmlPreviewFile } from "../store/useIdeStore";
@@ -41,7 +42,6 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
 
   const pluginCommands = useIdeStore((s) => s.pluginRegistry.commands);
   const pluginThemes = useIdeStore((s) => s.pluginRegistry.themes);
-  const appearance = useIdeStore((s) => s.appearance);
   const ecoMode = useIdeStore((s) => s.ecoMode);
   const rpcEnabled = useIdeStore((s) => s.rpcConfig.enabled);
   const rpcConfig = useIdeStore((s) => s.rpcConfig);
@@ -165,13 +165,6 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
         kind: "command",
         action: () => void toggleEcoMode(),
       },
-      {
-        id: "toggle-glass",
-        label: appearance.liquidGlass ? "Appearance: Disable Glassmorphism" : "Appearance: Enable Glassmorphism",
-        group: "Themes",
-        kind: "command",
-        action: () => setAppearance({ ...appearance, liquidGlass: !appearance.liquidGlass }),
-      },
       { id: "open-diff", label: "Open Git Diff in Editor", group: "View", kind: "command", action: openDiffInCenter },
       ...(previewAvailable
         ? [
@@ -226,7 +219,10 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
         group: "Plugin",
         kind: "command",
         action: () => {
-          void sendNodeExtensionHost({ type: "execute-command", id: cmd.id, args: [] });
+          const proj = useIdeStore.getState().projects.find((p) => p.id === useIdeStore.getState().activeProjectId)?.path ?? "";
+          void activateExtensionEvent(`onCommand:${cmd.id}`, proj)
+            .then(() => sendNodeExtensionHost({ type: "execute-command", id: cmd.id, args: [] }))
+            .catch(() => sendNodeExtensionHost({ type: "execute-command", id: cmd.id, args: [] }));
         },
       });
     }
@@ -344,12 +340,12 @@ export function CommandPalette({ onToggleFullscreen }: CommandPaletteProps) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[13vh] px-4 bg-black/45 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[13vh] px-4 bg-black/45"
       onClick={() => setOpen(false)}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.975, y: -10, filter: "blur(8px)" }}
-        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+        initial={{ opacity: 0, scale: 0.975, y: -10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={spring.smooth}
         style={{ transformOrigin: "top center" }}
         className="mcode-glass-palette w-full max-w-[560px] overflow-hidden"

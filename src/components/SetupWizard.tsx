@@ -18,7 +18,7 @@ import {
 import { spring } from "../lib/motion";
 import { APPEARANCE_PRESETS } from "../store/appearancePresets";
 import { useIdeStore } from "../store/useIdeStore";
-import { importVscodeSettings } from "../types/tauri";
+import { importVscodeExtensions, importVscodeSettings } from "../types/tauri";
 import type {
   AnimationLevel,
   AppearanceConfig,
@@ -470,8 +470,6 @@ export function SetupWizard() {
       editorFontSize: appearance.editorFontSize,
       density: appearance.density,
       animationLevel: appearance.animationLevel,
-      liquidGlass: appearance.liquidGlass,
-      glassBlur: appearance.glassBlur,
     });
   };
 
@@ -613,19 +611,42 @@ export function SetupWizard() {
                     vscodeStatus={vscodeStatus}
                     onToggleEco={(v) => void setLowEndMode(v)}
                     onImportVscode={() => {
-                      void importVscodeSettings()
-                        .then((data) => {
+                      setVscodeStatus("Importing settings and extensions from VS Code…");
+                      void Promise.all([
+                        importVscodeSettings(),
+                        importVscodeExtensions(),
+                      ])
+                        .then(async ([data, extRes]) => {
                           if (data.fontSize) {
                             patchAppearance({ editorFontSize: data.fontSize });
                           }
-                          const extCount = data.extensions?.length ?? 0;
+                          if (extRes.imported.length > 0) {
+                            await useIdeStore.getState().reloadPlugins();
+                          }
+                          const parts: string[] = [];
+                          if (data.found) {
+                            parts.push(
+                              data.colorTheme
+                                ? `Settings ("${data.colorTheme}")`
+                                : "Settings"
+                            );
+                          }
+                          if (extRes.imported.length > 0) {
+                            parts.push(`${extRes.imported.length} extensions imported`);
+                          }
+                          if (extRes.skipped.length > 0) {
+                            parts.push(`${extRes.skipped.length} unsupported skipped`);
+                          }
+                          if (extRes.failed.length > 0) {
+                            parts.push(`${extRes.failed.length} failed`);
+                          }
                           setVscodeStatus(
-                            data.found
-                              ? `Imported ${data.colorTheme ? `"${data.colorTheme}"` : "settings"}${extCount ? ` · ${extCount} extensions found` : ""}`
-                              : "No VS Code config found on this machine."
+                            parts.length > 0
+                              ? parts.join(" · ")
+                              : "No new VS Code settings or extensions found."
                           );
                         })
-                        .catch(() => setVscodeStatus("Could not read VS Code settings."));
+                        .catch(() => setVscodeStatus("Could not import from VS Code."));
                     }}
                     applyPreset={applyPreset}
                     patchAppearance={patchAppearance}
@@ -1016,18 +1037,6 @@ function ThemeBody({
             Surface &amp; Power
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => patchAppearance({ liquidGlass: !appearance.liquidGlass })}
-              className="h-7 px-2.5 rounded-lg text-[11px] border cursor-pointer transition-colors"
-              style={{
-                borderColor: appearance.liquidGlass ? "var(--accent-border)" : "var(--line)",
-                background: appearance.liquidGlass ? "var(--accent-soft)" : "var(--region-recessed)",
-                color: appearance.liquidGlass ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              Glassmorphism: {appearance.liquidGlass ? "On" : "Off"}
-            </button>
             <button
               type="button"
               onClick={() => onToggleEco(!ecoMode)}

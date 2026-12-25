@@ -31,37 +31,33 @@ export const sheetVariants: Variants = {
 };
 
 export const popVariants: Variants = {
-  hidden: { opacity: 0, scale: 0.96, y: -6, filter: "blur(6px)" },
+  hidden: { opacity: 0, scale: 0.96, y: -6 },
   visible: {
     opacity: 1,
     scale: 1,
     y: 0,
-    filter: "blur(0px)",
     transition: spring.smooth,
   },
   exit: {
     opacity: 0,
     scale: 0.98,
     y: -4,
-    filter: "blur(4px)",
     transition: { duration: 0.12, ease: EASE_OUT },
   },
 };
 
 export const toastVariants: Variants = {
-  hidden: { opacity: 0, y: 14, scale: 0.96, filter: "blur(8px)" },
+  hidden: { opacity: 0, y: 14, scale: 0.96 },
   visible: {
     opacity: 1,
     y: 0,
     scale: 1,
-    filter: "blur(0px)",
     transition: spring.smooth,
   },
   exit: {
     opacity: 0,
     y: 8,
     scale: 0.98,
-    filter: "blur(6px)",
     transition: { duration: 0.14, ease: EASE_OUT },
   },
 };
